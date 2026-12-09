@@ -2,6 +2,9 @@ name = "vault-auth"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
 
+[observability.logs]
+invocation_logs = false
+
 [vars]
 FRONTEND_ORIGIN = "https://SEU-USUARIO.github.io"
 OAUTH_REDIRECT_URI = "https://vault-auth.SEU-SUBDOMINIO.workers.dev/api/oauth/callback"

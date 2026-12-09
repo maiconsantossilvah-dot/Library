@@ -1,6 +1,6 @@
 # Autenticação persistente do VAULT
 
-O frontend continua gratuito no GitHub Pages. Apenas a renovação OAuth roda em um Cloudflare Worker gratuito, com os refresh tokens criptografados no D1.
+O frontend continua gratuito no GitHub Pages. Um Cloudflare Worker processa a autorização, as sessões e a renovação OAuth, com os refresh tokens criptografados no D1.
 
 ```text
 GitHub Pages (interface)
@@ -16,7 +16,7 @@ Fotos e vídeos: navegador ── access token curto ──► Google Drive
 
 ## Proteções implementadas
 
-- OAuth Authorization Code com PKCE;
+- OAuth Authorization Code com PKCE S256 e `state` descartável de 10 minutos;
 - refresh tokens com AES-256-GCM, IV exclusivo e dados associados à conta;
 - Client Secret e chave AES somente nos secrets do Worker;
 - sessão de 30 dias vinculada a uma chave ECDSA P-256 não exportável do navegador;
@@ -61,6 +61,8 @@ Crie as tabelas:
 npx wrangler d1 migrations apply vault-auth --remote --config backend/wrangler.toml
 ```
 
+Para atualizar uma instalação existente, aplique a migração `0002_oauth_return.sql` antes de publicar o Worker. Publique o frontend da mesma versão, incluindo `oauth-complete.html` e `oauth-complete.js` ao lado da página principal. Sessões e conexões existentes continuam válidas. Autorizações iniciadas antes da atualização precisam ser iniciadas novamente.
+
 ## 3. Configurar o Google Cloud
 
 No projeto OAuth já usado pelo VAULT:
@@ -68,10 +70,12 @@ No projeto OAuth já usado pelo VAULT:
 1. mantenha a Google Drive API ativada;
 2. em **Google Auth Platform → Audience**, escolha `External`;
 3. publique o aplicativo como **In production**;
-4. mantenha somente `openid`, `email`, `profile` e `drive.file`;
+4. configure `openid`, `email` e `drive.file`;
 5. crie ou ajuste um cliente OAuth do tipo **Web application**;
 6. adicione como URI de redirecionamento exatamente o valor de `OAUTH_REDIRECT_URI`;
 7. copie o Client ID e o Client Secret somente para os secrets do Worker.
+
+O login do proprietário pede `openid email` para obter o identificador e o email verificado da Conta Google. A conexão do Drive pede também `drive.file` e acesso offline para renovar a autorização. O escopo abrange os arquivos que o VAULT cria ou que o usuário autoriza para o aplicativo. [OpenID Connect do Google](https://developers.google.com/identity/openid-connect/openid-connect) · [Escopos do Google Drive](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
 
 O frontend não recebe o Client Secret. Em produção, novas contas podem autorizar o aplicativo sem serem adicionadas individualmente à lista de usuários de teste.
 
@@ -98,6 +102,8 @@ Remove-Variable vaultKey
 Perder `TOKEN_ENCRYPTION_KEY` impede descriptografar as conexões existentes. Guarde uma cópia em um gerenciador de senhas; nunca no repositório.
 
 ## 5. Publicar o Worker
+
+Em instalações existentes, copie `[observability.logs]` com `invocation_logs = false` do arquivo de exemplo para a configuração usada no deploy. Evite exportar a URL completa do callback em traces ou outros logs da infraestrutura, pois o Google envia o código na query string. [Cloudflare Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/)
 
 ```powershell
 npx wrangler deploy --config backend/wrangler.toml
@@ -130,6 +136,10 @@ A URL do Worker é pública e pode ficar na configuração local; ela não é um
 
 Na primeira conexão em um navegador, o VAULT cria uma chave criptográfica local. A chave privada é não exportável e fica no IndexedDB. Limpar os dados do site remove essa sessão do dispositivo, mas não remove as contas do backend nem os arquivos do Drive. Basta entrar novamente como proprietário.
 
+O login começa em `POST /api/auth/owner/start` e a autorização do Drive em `POST /api/drive/accounts/connect`. O Google volta para `GET /api/oauth/callback`, onde o Worker consome o `state` de forma atômica e troca o código com o verificador PKCE original. A página `oauth-complete.html` recebe o resultado criptografado no fragmento, remove o fragmento do histórico e comunica o resultado à janela principal por `BroadcastChannel` da própria origem. O mesmo pop-up pode seguir para o consentimento do Drive depois do login do proprietário.
+
+Essa comunicação funciona quando o COOP separa o pop-up da janela principal. Se a pessoa fechar a janela durante o consentimento do Google, a janela principal informa que o retorno não chegou ao expirar a tentativa. Um cancelamento enviado pelo Google aparece imediatamente.
+
 ## 7. Fixar o proprietário pelo identificador imutável
 
 Depois do primeiro login bem-sucedido, consulte o `sub` registrado:
@@ -161,6 +171,8 @@ Faça os testes abaixo antes de depender da nova conexão:
 7. confirme que a operação funciona sem novo consentimento Google;
 8. exporte um backup JSON e verifique que não contém `access_token` nem `refresh_token`;
 9. desconecte uma conta de teste e confirme que os arquivos continuam no Drive.
+
+As regressões automatizadas em `npm test` cobrem o retorno com pop-up isolado, callbacks duplicados, recuperação assinada da sessão, cancelamento e consentimento parcial do Drive.
 
 ## 9. Desenvolvimento local
 

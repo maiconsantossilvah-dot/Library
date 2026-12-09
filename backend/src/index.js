@@ -12,18 +12,16 @@ import { decryptRefreshToken } from "./crypto.js";
 import {
   assertFrontendOrigin,
   errorResponse,
-  frontendOrigin,
-  html,
   HttpError,
   isAccountSlot,
   json,
   noContent,
+  oauthCallbackError,
   readJson,
 } from "./http.js";
 import {
   completeAuthorizationCallback,
   mapDriveAccount,
-  popupError,
   startDriveAuthorization,
   startOwnerAuthorization,
 } from "./oauth.js";
@@ -51,6 +49,8 @@ async function refreshAccessToken(env, account) {
   );
   const response = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
+    redirect: "manual",
+    signal: AbortSignal.timeout(20_000),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       client_id: env.GOOGLE_CLIENT_ID,
@@ -60,8 +60,12 @@ async function refreshAccessToken(env, account) {
     }),
   });
   const payload = await response.json();
-  if (!response.ok || !payload.access_token) {
-    if (payload.error === "invalid_grant") {
+  if (
+    !response.ok ||
+    typeof payload?.access_token !== "string" ||
+    !payload.access_token
+  ) {
+    if (payload?.error === "invalid_grant") {
       await markAccountRevoked(env.DB, account.owner_id, account.id);
       throw new HttpError(
         409,
@@ -107,9 +111,9 @@ async function handleApi(request, env) {
 
   if (pathname === "/api/oauth/callback" && request.method === "GET") {
     try {
-      return html(await completeAuthorizationCallback(request, env));
+      return await completeAuthorizationCallback(request, env);
     } catch (error) {
-      return html(popupError(error, env), error.status || 400);
+      return oauthCallbackError(error);
     }
   }
 
@@ -185,16 +189,16 @@ async function handleApi(request, env) {
           keyVersion: account.encryption_key_version,
         },
       );
-      await fetch("https://oauth2.googleapis.com/revoke", {
+      const response = await fetch("https://oauth2.googleapis.com/revoke", {
         method: "POST",
+        redirect: "manual",
+        signal: AbortSignal.timeout(20_000),
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ token: refreshToken }),
       });
-    } catch (error) {
-      console.warn(
-        "Não foi possível revogar o token no Google",
-        error?.message,
-      );
+      if (!response.ok) throw new Error();
+    } catch {
+      console.warn("Não foi possível revogar a conexão no Google");
     }
     await deleteDriveAccount(env.DB, session.owner_id, account.id);
     return noContent(request, env);

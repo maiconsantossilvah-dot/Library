@@ -20,8 +20,10 @@ export async function saveOauthState(db, state) {
   await db
     .prepare(
       `INSERT INTO oauth_states
-       (state_hash, owner_id, purpose, legacy_slot, expected_email, frontend_origin, code_verifier, device_public_jwk, expires_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (state_hash, owner_id, purpose, legacy_slot, expected_email, frontend_origin,
+        code_verifier, device_public_jwk, expires_at, created_at,
+        return_url, completion_key, initiating_session_hash)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       await sha256(state.rawState),
@@ -34,6 +36,9 @@ export async function saveOauthState(db, state) {
       state.devicePublicJwk ? JSON.stringify(state.devicePublicJwk) : null,
       state.expiresAt,
       now(),
+      state.returnUrl,
+      state.completionKey,
+      state.initiatingSessionHash || null,
     )
     .run();
 }
@@ -42,33 +47,24 @@ export async function consumeOauthState(db, rawState) {
   const stateHash = await sha256(rawState);
   const state = await db
     .prepare(
-      "SELECT * FROM oauth_states WHERE state_hash = ? AND expires_at > ?",
+      "DELETE FROM oauth_states WHERE state_hash = ? AND expires_at > ? RETURNING *",
     )
     .bind(stateHash, now())
     .first();
   if (!state) throw new HttpError(400, "invalid_state", "Autorização expirada");
-  await db
-    .prepare("DELETE FROM oauth_states WHERE state_hash = ?")
-    .bind(stateHash)
-    .run();
   return state;
 }
 
 export async function upsertOwner(db, profile) {
-  const existing = await db
-    .prepare("SELECT * FROM owners WHERE google_sub = ?")
-    .bind(profile.sub)
-    .first();
-  const id = existing?.id || crypto.randomUUID();
-  await db
+  return db
     .prepare(
       `INSERT INTO owners (id, google_sub, email, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(google_sub) DO UPDATE SET email = excluded.email, updated_at = excluded.updated_at`,
+       ON CONFLICT(google_sub) DO UPDATE SET email = excluded.email, updated_at = excluded.updated_at
+       RETURNING id, email`,
     )
-    .bind(id, profile.sub, profile.email, existing?.created_at || now(), now())
-    .run();
-  return { id, googleSub: profile.sub, email: profile.email };
+    .bind(crypto.randomUUID(), profile.sub, profile.email, now(), now())
+    .first();
 }
 
 export async function createDeviceSession(db, ownerId, publicKeyJwk) {
@@ -107,14 +103,14 @@ export async function getSession(db, sessionId) {
 }
 
 export async function rememberNonce(db, sessionHash, nonce) {
-  try {
-    await db
-      .prepare(
-        "INSERT INTO session_nonces (session_id_hash, nonce_hash, expires_at) VALUES (?, ?, ?)",
-      )
-      .bind(sessionHash, await sha256(nonce), now() + 10 * 60 * 1000)
-      .run();
-  } catch {
+  const result = await db
+    .prepare(
+      `INSERT INTO session_nonces (session_id_hash, nonce_hash, expires_at) VALUES (?, ?, ?)
+       ON CONFLICT(session_id_hash, nonce_hash) DO NOTHING`,
+    )
+    .bind(sessionHash, await sha256(nonce), now() + 10 * 60 * 1000)
+    .run();
+  if (!result.meta.changes) {
     throw new HttpError(401, "replayed_request", "Requisição já utilizada");
   }
 }
@@ -157,27 +153,24 @@ export async function getDriveAccount(db, ownerId, accountId) {
 export async function getDriveAccountForSlot(db, ownerId, legacySlot) {
   return db
     .prepare(
-      "SELECT * FROM drive_accounts WHERE owner_id = ? AND legacy_slot = ? AND revoked_at IS NULL",
+      "SELECT * FROM drive_accounts WHERE owner_id = ? AND legacy_slot = ?",
     )
     .bind(ownerId, legacySlot)
     .first();
 }
 
 export async function upsertDriveAccount(db, account) {
-  const existing = await db
-    .prepare(
-      "SELECT * FROM drive_accounts WHERE owner_id = ? AND google_sub = ?",
-    )
-    .bind(account.ownerId, account.googleSub)
-    .first();
-  const id = existing?.id || account.id;
-  await db
+  return db
     .prepare(
       `INSERT INTO drive_accounts
        (id, owner_id, google_sub, email, friendly_name, legacy_slot,
         refresh_token_ciphertext, refresh_token_iv, encryption_key_version,
         granted_scopes, created_at, updated_at, last_token_at, revoked_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL
+       WHERE EXISTS (SELECT 1 FROM sessions WHERE id_hash = ? AND owner_id = ? AND expires_at > ?)
+         AND NOT EXISTS (
+           SELECT 1 FROM drive_accounts WHERE owner_id = ? AND legacy_slot = ? AND google_sub != ?
+         )
        ON CONFLICT(owner_id, google_sub) DO UPDATE SET
          email = excluded.email,
          friendly_name = COALESCE(excluded.friendly_name, drive_accounts.friendly_name),
@@ -187,10 +180,12 @@ export async function upsertDriveAccount(db, account) {
          encryption_key_version = excluded.encryption_key_version,
          granted_scopes = excluded.granted_scopes,
          updated_at = excluded.updated_at,
-         revoked_at = NULL`,
+         revoked_at = NULL
+       WHERE drive_accounts.id = excluded.id
+       RETURNING *`,
     )
     .bind(
-      id,
+      account.id,
       account.ownerId,
       account.googleSub,
       account.email,
@@ -200,12 +195,17 @@ export async function upsertDriveAccount(db, account) {
       account.iv,
       account.keyVersion,
       account.grantedScopes,
-      existing?.created_at || now(),
       now(),
       now(),
+      now(),
+      account.initiatingSessionHash,
+      account.ownerId,
+      now(),
+      account.ownerId,
+      account.legacySlot,
+      account.googleSub,
     )
-    .run();
-  return getDriveAccount(db, account.ownerId, id);
+    .first();
 }
 
 export async function updateDriveAccount(db, ownerId, accountId, changes) {

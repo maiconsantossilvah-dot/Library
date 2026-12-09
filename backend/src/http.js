@@ -56,38 +56,48 @@ export function noContent(request, env, status = 204) {
 
 export async function readJson(request) {
   try {
-    return await request.json();
+    const body = await request.json();
+    if (!body || typeof body !== "object" || Array.isArray(body))
+      throw new Error();
+    return body;
   } catch {
     throw new HttpError(400, "invalid_json", "JSON inválido");
   }
 }
 
-export function popupResultHtml({ type, payload, targetOrigin }) {
-  const data = JSON.stringify({ source: "vault-auth", type, ...payload })
-    .replace(/</g, "\\u003c")
-    .replace(/>/g, "\\u003e");
-  const origin = JSON.stringify(targetOrigin);
-  return `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>VAULT</title><style>body{margin:0;background:#11221b;color:#f6f1df;font:16px system-ui;display:grid;min-height:100vh;place-items:center}.card{max-width:30rem;padding:2rem;border:1px solid #42604f;border-radius:18px;background:#192a22;text-align:center}button{padding:.8rem 1rem;border:0;border-radius:10px;background:#e77752;color:white;font-weight:700}</style><div class="card"><h1>VAULT</h1><p id="status">Conexão concluída. Volte ao VAULT.</p><button type="button" onclick="window.close()">Fechar</button></div><script>const data=${data};if(window.opener){window.opener.postMessage(data,${origin})}else{document.getElementById('status').textContent='Conexão concluída. Volte ao VAULT.'}</script></html>`;
+const oauthPageHeaders = {
+  "Cache-Control": "no-store",
+  "Content-Security-Policy":
+    "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+};
+
+export function oauthRedirect(location) {
+  return new Response(null, {
+    status: 303,
+    headers: { ...oauthPageHeaders, Location: location },
+  });
 }
 
-export function html(content, status = 200) {
-  return new Response(content, {
-    status,
-    headers: {
-      "Content-Type": "text/html; charset=utf-8",
-      "Cache-Control": "no-store",
-      "Content-Security-Policy":
-        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
-      "X-Content-Type-Options": "nosniff",
-      "Referrer-Policy": "no-referrer",
+export function oauthCallbackError(error) {
+  const status = error instanceof HttpError ? error.status : 500;
+  return new Response(
+    '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Autorização do VAULT</title><h1>Autorização não concluída</h1><p>Volte ao VAULT, feche esta janela e inicie uma nova tentativa.</p></html>',
+    {
+      status,
+      headers: {
+        ...oauthPageHeaders,
+        "Content-Type": "text/html; charset=utf-8",
+      },
     },
-  });
+  );
 }
 
 export function errorResponse(request, env, error) {
   const status = error instanceof HttpError ? error.status : 500;
   const code = error instanceof HttpError ? error.code : "internal_error";
-  if (status >= 500) console.error("VAULT Worker error", error);
   return json(
     request,
     env,

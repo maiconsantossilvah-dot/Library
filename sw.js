@@ -1,7 +1,10 @@
 // These concrete defaults also run when GitHub Pages serves the repository root.
 // The optional build replaces only these two declarations with hashed assets.
-const CACHE_NAME = "vault-shell-source-v31";
+const CACHE_NAME = "vault-shell-source-v32";
 const SOURCE_ASSETS = [
+  "./oauth-complete.html",
+  "./oauth-complete.js",
+  "./legal.css",
   "./styles/hall.css",
   "./modules/hall-model.js",
   "./modules/hall.js",
@@ -75,9 +78,15 @@ self.addEventListener("fetch", (event) => {
     url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== self.location.origin) return;
   if (request.mode === "navigate") {
+    const oauthReturn = new URL(
+      "./oauth-complete.html",
+      self.registration.scope,
+    );
+    const fallback =
+      url.href === oauthReturn.href ? "./oauth-complete.html" : "./index.html";
     event.respondWith(
       fetch(request).catch(() =>
-        caches.open(CACHE_NAME).then((c) => c.match("./index.html")),
+        caches.open(CACHE_NAME).then((c) => c.match(fallback)),
       ),
     );
     return;

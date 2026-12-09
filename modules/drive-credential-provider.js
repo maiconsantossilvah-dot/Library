@@ -2,8 +2,10 @@ const AUTH_DB_NAME = "vault-persistent-auth-v1";
 const AUTH_STORE_NAME = "device";
 const AUTH_DEVICE_KEY = "primary";
 const SESSION_STORAGE_KEY = "vault_persistent_session_v1";
+const OAUTH_STATE_PATTERN = /^[a-zA-Z0-9_-]{43}$/;
 
 const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 
 function bytesToBase64Url(bytes) {
   let binary = "";
@@ -14,6 +16,13 @@ function bytesToBase64Url(bytes) {
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
     .replace(/=+$/g, "");
+}
+
+function base64UrlToBytes(value) {
+  return Uint8Array.from(
+    atob(value.replace(/-/g, "+").replace(/_/g, "/")),
+    (character) => character.charCodeAt(0),
+  );
 }
 
 async function sha256(value) {
@@ -52,14 +61,19 @@ async function readDeviceKey() {
   }
 }
 
-async function writeDeviceKey(value) {
+async function storeDeviceKey(candidate) {
   const db = await openAuthDatabase();
   try {
-    await new Promise((resolve, reject) => {
+    return await new Promise((resolve, reject) => {
       const transaction = db.transaction(AUTH_STORE_NAME, "readwrite");
-      transaction.objectStore(AUTH_STORE_NAME).put(value, AUTH_DEVICE_KEY);
-      transaction.oncomplete = resolve;
-      transaction.onerror = () => reject(transaction.error);
+      const store = transaction.objectStore(AUTH_STORE_NAME);
+      const request = store.get(AUTH_DEVICE_KEY);
+      let device;
+      request.onsuccess = () => {
+        device = request.result || candidate;
+        if (!request.result) store.add(device, AUTH_DEVICE_KEY);
+      };
+      transaction.oncomplete = () => resolve(device);
       transaction.onabort = () => reject(transaction.error);
     });
   } finally {
@@ -70,23 +84,14 @@ async function writeDeviceKey(value) {
 async function createDeviceKey() {
   const generated = await crypto.subtle.generateKey(
     { name: "ECDSA", namedCurve: "P-256" },
-    true,
+    false,
     ["sign", "verify"],
   );
-  const [publicKeyJwk, privateKeyJwk] = await Promise.all([
-    crypto.subtle.exportKey("jwk", generated.publicKey),
-    crypto.subtle.exportKey("jwk", generated.privateKey),
-  ]);
-  const privateKey = await crypto.subtle.importKey(
+  const publicKeyJwk = await crypto.subtle.exportKey(
     "jwk",
-    privateKeyJwk,
-    { name: "ECDSA", namedCurve: "P-256" },
-    false,
-    ["sign"],
+    generated.publicKey,
   );
-  const device = { privateKey, publicKeyJwk };
-  await writeDeviceKey(device);
-  return device;
+  return storeDeviceKey({ privateKey: generated.privateKey, publicKeyJwk });
 }
 
 async function deviceKey() {
@@ -100,9 +105,75 @@ async function responsePayload(response) {
 }
 
 function apiError(payload, fallback) {
-  const error = new Error(payload?.error?.message || fallback);
-  error.code = payload?.error?.code || "request_failed";
+  return authorizationError(
+    payload?.error?.code || "request_failed",
+    payload?.error?.message || fallback,
+  );
+}
+
+function authorizationError(code, message) {
+  const error = new Error(message);
+  error.code = code;
   return error;
+}
+
+function waitForAuthorization(
+  channel,
+  key,
+  state,
+  purpose,
+  timeoutMs,
+  navigate,
+) {
+  return new Promise((resolve, reject) => {
+    const finish = (callback, value) => {
+      clearTimeout(timeout);
+      channel.onmessage = null;
+      callback(value);
+    };
+    const timeout = setTimeout(() => {
+      finish(
+        reject,
+        authorizationError(
+          "popup_timeout",
+          "A autorização não retornou ao VAULT. Se fechou a janela do Google, inicie uma nova tentativa.",
+        ),
+      );
+    }, timeoutMs);
+    channel.onmessage = async ({ data }) => {
+      if (data?.type !== "result" || data.state !== state) return;
+      let payload;
+      try {
+        const bytes = await crypto.subtle.decrypt(
+          {
+            name: "AES-GCM",
+            iv: base64UrlToBytes(data.iv),
+            additionalData: encoder.encode(`${purpose}:${state}`),
+          },
+          key,
+          base64UrlToBytes(data.result),
+        );
+        payload = JSON.parse(decoder.decode(bytes));
+      } catch {
+        return; // Ignore unauthenticated messages, including ones mimicking this attempt.
+      }
+      if (channel.onmessage !== onMessage) return;
+      if (payload?.ok === true) finish(resolve, payload);
+      else finish(reject, apiError(payload, "Autorização não concluída"));
+    };
+    const onMessage = channel.onmessage;
+    try {
+      navigate();
+    } catch {
+      finish(
+        reject,
+        authorizationError(
+          "popup_navigation_failed",
+          "Não foi possível abrir a autorização do Google",
+        ),
+      );
+    }
+  });
 }
 
 export class PersistentDriveCredentialProvider {
@@ -116,14 +187,14 @@ export class PersistentDriveCredentialProvider {
       throw new Error("A API de autenticação precisa usar HTTPS");
     }
     this.apiBase = parsed.origin;
-    this.apiOrigin = parsed.origin;
     this.fetchImpl =
       fetchImpl || ((...arguments_) => globalThis.fetch(...arguments_));
     this.sessionId = localStorage.getItem(SESSION_STORAGE_KEY) || "";
   }
 
-  async signedFetch(path, { method = "GET", body } = {}) {
-    if (!this.sessionId) {
+  async signedFetch(path, { method = "GET", body, signal } = {}) {
+    const sessionId = this.sessionId;
+    if (!sessionId) {
       const error = new Error("Entre no VAULT para continuar");
       error.code = "session_required";
       throw error;
@@ -151,9 +222,11 @@ export class PersistentDriveCredentialProvider {
     );
     const response = await this.fetchImpl(url, {
       method,
+      signal,
+      redirect: "error",
       headers: {
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-        "X-Vault-Session": this.sessionId,
+        "X-Vault-Session": sessionId,
         "X-Vault-Timestamp": timestamp,
         "X-Vault-Nonce": nonce,
         "X-Vault-Signature": signature,
@@ -162,15 +235,24 @@ export class PersistentDriveCredentialProvider {
     });
     const result = await responsePayload(response);
     if (!response.ok) {
-      if (response.status === 401) this.clearSession();
+      if (
+        response.status === 401 &&
+        ["session_expired", "invalid_session_proof"].includes(
+          result?.error?.code,
+        )
+      )
+        this.clearSession(sessionId);
       throw apiError(result, `Falha ${response.status} na API do VAULT`);
     }
     return result;
   }
 
-  clearSession() {
+  clearSession(sessionId = this.sessionId) {
+    if (this.sessionId !== sessionId) return;
     this.sessionId = "";
-    localStorage.removeItem(SESSION_STORAGE_KEY);
+    if (localStorage.getItem(SESSION_STORAGE_KEY) === sessionId) {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+    }
   }
 
   async getSession() {
@@ -188,7 +270,7 @@ export class PersistentDriveCredentialProvider {
   openPopup() {
     const popup = window.open(
       "about:blank",
-      "vault-google-auth",
+      "_blank",
       "popup,width=560,height=720",
     );
     if (!popup) {
@@ -199,90 +281,132 @@ export class PersistentDriveCredentialProvider {
     return popup;
   }
 
-  async openAuthorization(
-    startRequest,
-    expectedType,
-    { popup = this.openPopup(), closeOnSuccess = true } = {},
-  ) {
-    let start;
+  async withAuthorization(operation) {
+    const popup = this.openPopup();
+    let channel;
+    let navigated = false;
     try {
-      start = await startRequest;
-      popup.location.replace(start.authorizationUrl);
-    } catch (error) {
-      popup.close();
-      throw error;
-    }
-    return new Promise((resolve, reject) => {
-      let finished = false;
-      const finish = (callback, value, closePopup = true) => {
-        if (finished) return;
-        finished = true;
-        clearInterval(closedTimer);
-        clearTimeout(timeout);
-        window.removeEventListener("message", onMessage);
-        if (closePopup) popup.close();
-        callback(value);
-      };
-      const onMessage = (event) => {
-        if (
-          event.origin !== this.apiOrigin ||
-          event.data?.source !== "vault-auth" ||
-          event.data?.type !== expectedType
-        ) {
-          return;
-        }
-        if (event.data.ok) finish(resolve, event.data, closeOnSuccess);
-        else
-          finish(
-            reject,
-            apiError(event.data, "Autorização não concluída"),
-            true,
-          );
-      };
-      window.addEventListener("message", onMessage);
-      const closedTimer = setInterval(() => {
-        if (popup.closed) {
-          const error = new Error("A janela de autorização foi fechada");
-          error.code = "popup_closed";
-          finish(reject, error, false);
-        }
-      }, 500);
-      const timeout = setTimeout(
-        () => {
-          popup.close();
-          const error = new Error("A autorização demorou mais que o esperado");
-          error.code = "popup_timeout";
-          finish(reject, error, true);
-        },
-        5 * 60 * 1000,
+      popup.opener = null;
+      const keyBytes = crypto.getRandomValues(new Uint8Array(32));
+      const completionKey = bytesToBase64Url(keyBytes);
+      const returnUrl = new URL("./oauth-complete.html", window.location.href)
+        .href;
+      const key = await crypto.subtle.importKey(
+        "raw",
+        keyBytes,
+        "AES-GCM",
+        false,
+        ["decrypt"],
       );
-    });
+      channel = new BroadcastChannel(
+        `vault-oauth:${await sha256(completionKey)}`,
+      );
+      const authorize = async (purpose, start) => {
+        const signal = AbortSignal.timeout(30_000);
+        let result;
+        let authorization;
+        try {
+          result = await start({ completionKey, returnUrl }, signal);
+        } catch (error) {
+          if (signal.aborted) {
+            throw authorizationError(
+              "oauth_start_timeout",
+              "O Worker demorou para iniciar a autorização.",
+            );
+          }
+          if (error instanceof TypeError) {
+            throw authorizationError(
+              "oauth_worker_unreachable",
+              "Não foi possível acessar o Worker de autenticação.",
+            );
+          }
+          throw error;
+        }
+        try {
+          authorization = new URL(result?.authorizationUrl);
+        } catch {
+          throw authorizationError(
+            "invalid_oauth_start",
+            "Resposta de autorização incompatível. Atualize o VAULT e o Worker.",
+          );
+        }
+        const state = authorization?.searchParams.get("state");
+        if (
+          authorization?.origin !== "https://accounts.google.com" ||
+          authorization.pathname !== "/o/oauth2/v2/auth" ||
+          !OAUTH_STATE_PATTERN.test(state || "") ||
+          !Number.isInteger(result.expiresIn) ||
+          result.expiresIn <= 0 ||
+          result.expiresIn > 600_000
+        ) {
+          throw authorizationError(
+            "invalid_oauth_start",
+            "Resposta de autorização incompatível. Atualize o VAULT e o Worker.",
+          );
+        }
+        // A callback that claims state just before it expires can still be
+        // exchanging the code and loading the profile.
+        return waitForAuthorization(
+          channel,
+          key,
+          state,
+          purpose,
+          result.expiresIn + 45_000,
+          () => {
+            if (navigated) {
+              channel.postMessage({
+                type: "navigate",
+                url: authorization.href,
+              });
+            } else {
+              popup.location.replace(authorization.href);
+              navigated = true;
+            }
+          },
+        );
+      };
+      return await operation(authorize);
+    } finally {
+      if (navigated) channel.postMessage({ type: "close" });
+      else popup.close();
+      channel?.close();
+    }
   }
 
-  async loginOwner({ popup = null, closeOnSuccess = true } = {}) {
+  async loginOwner(authorize = null) {
     const current = await this.getSession();
     if (current.authenticated) return current;
+    if (!authorize)
+      return this.withAuthorization((start) => this.authorizeOwner(start));
+    return this.authorizeOwner(authorize);
+  }
+
+  async authorizeOwner(authorize) {
     const { publicKeyJwk } = await deviceKey();
-    const startRequest = this.fetchImpl(
-      new URL("/api/auth/owner/start", this.apiBase),
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ publicKeyJwk }),
-      },
-    ).then(async (response) => {
+    const result = await authorize("owner", async (returnOptions, signal) => {
+      const response = await this.fetchImpl(
+        new URL("/api/auth/owner/start", this.apiBase),
+        {
+          method: "POST",
+          signal,
+          redirect: "error",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...returnOptions, publicKeyJwk }),
+        },
+      );
       const payload = await responsePayload(response);
       if (!response.ok)
         throw apiError(payload, "Não foi possível iniciar o login");
       return payload;
     });
-    const result = await this.openAuthorization(
-      startRequest,
-      "vault-auth-owner",
-      { ...(popup ? { popup } : {}), closeOnSuccess },
-    );
+    if (typeof result.sessionId !== "string" || !result.sessionId) {
+      throw authorizationError(
+        "invalid_oauth_session",
+        "O Worker não retornou uma sessão válida.",
+      );
+    }
+    localStorage.setItem(SESSION_STORAGE_KEY, result.sessionId);
     this.sessionId = result.sessionId;
-    localStorage.setItem(SESSION_STORAGE_KEY, this.sessionId);
     return {
       authenticated: true,
       owner: result.owner,
@@ -296,29 +420,21 @@ export class PersistentDriveCredentialProvider {
   }
 
   async connectAccount({ legacySlot, expectedEmail = "" }) {
-    const popup = this.openPopup();
-    try {
-      await this.loginOwner({ popup, closeOnSuccess: false });
+    return this.withAuthorization(async (authorize) => {
+      await this.loginOwner(authorize);
       const existing = (await this.listAccounts()).find(
         (account) => account.legacySlot === legacySlot && !account.revokedAt,
       );
-      if (existing) {
-        popup.close();
-        return existing;
-      }
-      const result = await this.openAuthorization(
+      if (existing) return existing;
+      const result = await authorize("drive", (returnOptions, signal) =>
         this.signedFetch("/api/drive/accounts/connect", {
           method: "POST",
-          body: { legacySlot, expectedEmail },
+          body: { ...returnOptions, legacySlot, expectedEmail },
+          signal,
         }),
-        "vault-auth-drive",
-        { popup, closeOnSuccess: true },
       );
       return result.account;
-    } catch (error) {
-      popup.close();
-      throw error;
-    }
+    });
   }
 
   async getAccessToken(accountId) {
@@ -344,14 +460,15 @@ export class PersistentDriveCredentialProvider {
   }
 
   async logout() {
-    if (this.sessionId) {
+    const sessionId = this.sessionId;
+    if (sessionId) {
       try {
         await this.signedFetch("/api/session/logout", {
           method: "POST",
           body: {},
         });
       } finally {
-        this.clearSession();
+        this.clearSession(sessionId);
       }
     }
   }

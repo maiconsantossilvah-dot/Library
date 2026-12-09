@@ -45,6 +45,8 @@ await fs.writeFile("dist/index.html", html);
 await fs.cp("icons", "dist/icons", { recursive: true });
 await fs.copyFile("manifest.webmanifest", "dist/manifest.webmanifest");
 const staticFiles = [
+  "oauth-complete.html",
+  "oauth-complete.js",
   "privacy-init.js",
   "legal.css",
   "privacy.html",

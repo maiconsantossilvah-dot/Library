@@ -1502,6 +1502,7 @@ function friendlyDriveError(
   );
   if (wrongAccount)
     return `Você escolheu ${wrongAccount[1]}, mas ${slotTag(wrongAccount[2].toLowerCase())} está configurada para ${wrongAccount[3]}. Escolha a conta correta ou altere o email de ${slotTag(wrongAccount[2].toLowerCase())}.`;
+  if (["popup_timeout", "popup_navigation_failed"].includes(code)) return raw;
   if (/popup|janela|blocked|failed_to_open/i.test(`${code} ${raw}`))
     return "Não foi possível abrir o Google. Permita pop-ups para este site e tente novamente.";
   if (/invalid_grant|401|invalid.?token|token.*expir/i.test(`${code} ${raw}`))
