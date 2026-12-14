@@ -869,18 +869,7 @@ body {
 .vault-reimagined .topbar-title-row {
   align-items: center;
 }
-.vault-reimagined .topbar-context {
-  min-width: 0;
-  flex: 1;
-  display: grid;
-  gap: 3px;
-}
-.vault-reimagined .topbar-kicker {
-  color: var(--accent);
-  font-family: var(--font-mono);
-  font-size: 9px;
-  letter-spacing: 0.15em;
-}
+
 .vault-reimagined .breadcrumb {
   color: var(--text);
   font-family: var(--font-display);
@@ -1689,9 +1678,7 @@ body {
   .vault-reimagined .topbar-title-row {
     align-items: flex-start;
   }
-  .vault-reimagined .topbar-context {
-    order: 1;
-  }
+
   .vault-reimagined .connection-status {
     order: 2;
   }

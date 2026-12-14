@@ -1,16 +1,17 @@
+@import url("./styles/tokens.css");
+
 :root {
-  color-scheme: light;
-  --legal-bg: #f3f0e8;
-  --legal-surface: #fffdf8;
-  --legal-ink: #20322d;
-  --legal-muted: #63716b;
-  --legal-border: #ded6c9;
-  --legal-green: #1f382f;
-  --legal-green-soft: #dfece2;
-  --legal-coral: #c96342;
-  --legal-mono: "DM Mono", monospace;
-  --legal-display: "DM Serif Display", Georgia, serif;
-  --legal-body: "DM Sans", system-ui, sans-serif;
+  --legal-bg: var(--vault-bg);
+  --legal-surface: var(--vault-surface);
+  --legal-ink: var(--vault-text);
+  --legal-muted: var(--vault-secondary);
+  --legal-border: var(--vault-border);
+  --legal-green: var(--vault-primary);
+  --legal-green-soft: var(--vault-primary-muted);
+  --legal-coral: var(--vault-accent);
+  --legal-body: var(--vault-font);
+  --legal-display: var(--vault-font);
+  --legal-mono: var(--vault-font);
 }
 
 * {
@@ -24,18 +25,7 @@ html {
 body {
   min-height: 100vh;
   margin: 0;
-  background:
-    radial-gradient(
-      circle at 85% -5%,
-      rgba(201, 99, 66, 0.12),
-      transparent 32rem
-    ),
-    radial-gradient(
-      circle at 0 95%,
-      rgba(48, 110, 90, 0.12),
-      transparent 30rem
-    ),
-    var(--legal-bg);
+  background: var(--legal-bg);
   color: var(--legal-ink);
   font-family: var(--legal-body);
 }
@@ -52,7 +42,7 @@ a {
   padding: 9px 13px;
   border-radius: 8px;
   background: var(--legal-coral);
-  color: #fff;
+  color: var(--legal-ink);
   transform: translateY(-150%);
 }
 
@@ -64,9 +54,8 @@ a {
   position: sticky;
   top: 0;
   z-index: 10;
-  border-bottom: 1px solid rgba(222, 214, 201, 0.78);
-  background: rgba(243, 240, 232, 0.88);
-  backdrop-filter: blur(18px);
+  border-bottom: 1px solid var(--legal-border);
+  background: var(--vault-sidebar);
 }
 
 .legal-header-inner,
@@ -98,7 +87,7 @@ a {
   place-items: center;
   border-radius: 13px;
   background: var(--legal-green);
-  color: #fff7e8;
+  color: var(--vault-on-primary);
   font: 400 24px/1 var(--legal-display);
 }
 
@@ -159,7 +148,7 @@ a {
 .legal-hero h1 {
   max-width: 760px;
   margin: 0;
-  font: 400 clamp(42px, 6vw, 72px)/0.98 var(--legal-display);
+  font: 600 clamp(30px, 4vw, 46px)/1.12 var(--legal-display);
   letter-spacing: -0.045em;
 }
 
@@ -177,7 +166,7 @@ a {
   padding: 8px 11px;
   border: 1px solid var(--legal-border);
   border-radius: 999px;
-  background: rgba(255, 253, 248, 0.7);
+  background: var(--legal-surface);
   color: var(--legal-muted);
   font: 500 10px/1 var(--legal-mono);
 }
@@ -197,7 +186,7 @@ a {
   padding: 18px;
   border: 1px solid var(--legal-border);
   border-radius: 15px;
-  background: rgba(255, 253, 248, 0.64);
+  background: var(--legal-surface);
 }
 
 .legal-toc strong {
@@ -232,13 +221,12 @@ a {
   padding: clamp(22px, 4vw, 34px);
   border: 1px solid var(--legal-border);
   border-radius: 19px;
-  background: rgba(255, 253, 248, 0.88);
-  box-shadow: 0 14px 36px rgba(36, 55, 47, 0.055);
+  background: var(--legal-surface);
 }
 
 .legal-section h2 {
   margin: 0 0 14px;
-  font: 400 clamp(25px, 3vw, 34px)/1.1 var(--legal-display);
+  font: 600 clamp(20px, 3vw, 24px)/1.2 var(--legal-display);
   letter-spacing: -0.025em;
 }
 
@@ -273,7 +261,7 @@ a {
 }
 
 .legal-section a {
-  color: #286149;
+  color: var(--legal-green);
   font-weight: 700;
 }
 
@@ -281,7 +269,7 @@ a {
   padding: 16px 18px;
   border-left: 3px solid var(--legal-coral);
   border-radius: 4px 12px 12px 4px;
-  background: #f8eee7;
+  background: var(--vault-elevated);
 }
 
 .legal-callout strong {
@@ -290,8 +278,8 @@ a {
 
 .legal-footer {
   border-top: 1px solid var(--legal-border);
-  background: var(--legal-green);
-  color: #f5f2e8;
+  background: var(--vault-sidebar);
+  color: var(--legal-ink);
 }
 
 .legal-footer-inner {
@@ -304,13 +292,13 @@ a {
 
 .legal-footer p {
   margin: 0;
-  color: rgba(245, 242, 232, 0.7);
+  color: var(--legal-muted);
   font-size: 11px;
   line-height: 1.6;
 }
 
 .legal-footer a {
-  color: #fff;
+  color: var(--legal-ink);
   font-weight: 700;
 }
 
@@ -369,4 +357,18 @@ a {
   html {
     scroll-behavior: auto;
   }
+}
+
+.legal-shell > button {
+  padding: 9px 16px;
+  border: 0;
+  border-radius: var(--vault-radius-md);
+  background: var(--vault-primary);
+  color: var(--vault-on-primary);
+  font: inherit;
+  cursor: pointer;
+}
+:focus-visible {
+  outline: 2px solid var(--vault-primary);
+  outline-offset: 3px;
 }

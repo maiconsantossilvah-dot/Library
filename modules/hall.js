@@ -1,3 +1,4 @@
+import { preferredScrollBehavior } from "./appearance.js";
 import {
   BLOCKS,
   changePin,
@@ -708,7 +709,7 @@ export function createHall({
         row.querySelector("[data-banner-options]").onclick = () =>
           $("hallBannerSettings").scrollIntoView?.({
             block: "start",
-            behavior: "smooth",
+            behavior: preferredScrollBehavior(),
           });
       }
       row.querySelector('[type="checkbox"]').onchange = (e) => {

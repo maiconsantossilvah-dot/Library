@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#f3f0e8" />
+    <meta name="theme-color" content="#101214" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -12,10 +12,6 @@
     <title>VAULT - Seu Cofre Digital</title>
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" href="icons/vault-icon.svg" type="image/svg+xml" />
-    <link
-      href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=DM+Serif+Display:ital@0;1&display=swap"
-      rel="stylesheet"
-    />
   </head>
   <body class="vault-reimagined" data-section="home">
     <a class="skip-link" href="#content">Pular para o conteúdo</a>
@@ -24,11 +20,10 @@
       <aside class="sidebar" id="sidebar">
         <div class="sidebar-header">
           <div class="logo">
-            <span class="logo-icon">V</span>
-            <span class="brand-copy"
-              ><span class="logo-text">VAULT</span
-              ><small>arquivo pessoal</small></span
-            >
+            <span class="logo-icon"
+              ><span aria-hidden="true" data-icon="ShieldAlert"></span
+            ></span>
+            <span class="brand-copy"><span class="logo-text">vault</span></span>
             <span
               class="after-dark-brand-mark"
               data-icon="Spade"
@@ -43,7 +38,7 @@
               title="Configurar Google Drive"
               aria-label="Configurar Google Drive"
             >
-              <span data-icon="Settings"></span>
+              <span data-icon="Cloud"></span>
             </button>
             <button
               class="sidebar-toggle"
@@ -57,6 +52,18 @@
           </div>
         </div>
 
+        <div class="global-account-scope">
+          <label class="sr-only" for="accountViewSelect">Escopo do acervo</label
+          ><span aria-hidden="true" data-icon="Library"></span
+          ><select
+            class="sort-select account-view-select"
+            id="accountViewSelect"
+            title="Visualizar uma conta ou todas"
+          >
+            <option value="all">Todas as contas</option>
+          </select>
+        </div>
+        <p class="nav-group-label">Espaço pessoal</p>
         <nav class="app-navigation" aria-label="Seções principais">
           <button
             class="app-nav-item active"
@@ -102,7 +109,7 @@
             class="sidebar-section sidebar-library-section"
             aria-label="Navegação principal"
           >
-            <p class="sidebar-label">Acesso rápido</p>
+            <p class="sidebar-label">Coleções</p>
             <div class="filter-chips nav-chips">
               <button class="chip" data-filter="recent">
                 <span
@@ -141,7 +148,7 @@
 
           <section class="sidebar-section sidebar-collections">
             <div class="sidebar-section-title">
-              <p class="sidebar-label">Pastas</p>
+              <p class="sidebar-label">Minhas pastas</p>
               <button
                 class="collection-add"
                 id="btnNewFolder"
@@ -165,8 +172,10 @@
             <div class="folder-breadcrumb" id="folderBreadcrumb"></div>
             <ul class="folder-list" id="folderList">
               <li class="folder-item active" data-folder="root">
-                <span class="folder-icon" data-icon="Folder"></span> Todos os
-                Arquivos
+                <span class="folder-icon" data-icon="Folder"></span>
+                <button class="folder-name" type="button">
+                  Todos os arquivos
+                </button>
               </li>
             </ul>
           </section>
@@ -174,7 +183,7 @@
 
         <footer class="sidebar-footer">
           <div class="sidebar-storage">
-            <p class="sidebar-label">Espaço do acervo</p>
+            <p class="sidebar-label">Armazenamento</p>
             <div class="storage-bar-wrap">
               <div class="storage-bar" id="storageBar" style="width: 0%"></div>
             </div>
@@ -193,16 +202,6 @@
       <!-- ÁREA PRINCIPAL -->
       <main class="main" id="main">
         <header class="topbar">
-          <div class="global-account-scope">
-            <label for="accountViewSelect">Escopo do acervo</label
-            ><select
-              class="sort-select account-view-select"
-              id="accountViewSelect"
-              title="Visualizar uma conta ou todas"
-            >
-              <option value="all">Todas as contas</option>
-            </select>
-          </div>
           <div class="workspace-masthead">
             <button
               class="sidebar-open-btn"
@@ -213,19 +212,6 @@
             >
               <span data-icon="Menu"></span>
             </button>
-            <div class="topbar-context">
-              <span class="topbar-kicker"
-                ><span
-                  class="after-dark-topbar-mark"
-                  data-icon="Sparkles"
-                  aria-hidden="true"
-                ></span
-                >MEU ARQUIVO</span
-              >
-              <div class="breadcrumb" id="breadcrumb">
-                <span>Todos os Arquivos</span>
-              </div>
-            </div>
 
             <div class="global-search">
               <label class="sr-only" for="searchInput"
@@ -239,7 +225,7 @@
               <input
                 class="search-input"
                 id="searchInput"
-                placeholder="Buscar arquivos..."
+                placeholder="Buscar no Vault…"
                 aria-label="Buscar arquivo, etiqueta ou conteúdo indexado"
                 aria-keyshortcuts="Control+K Meta+K"
               />
@@ -290,7 +276,7 @@
                 aria-label="Ver estado da sincronização"
                 title="Ver estado da sincronização"
               >
-                <span class="sync-summary-dot" aria-hidden="true"></span>
+                <span class="sync-summary-icon" aria-hidden="true"><span data-icon="Cloud"></span></span>
                 <span id="syncSummaryText">Verificando Drive…</span>
               </button>
               <button
@@ -299,10 +285,11 @@
                 type="button"
                 aria-expanded="false"
                 aria-controls="toolsPanel"
-                title="Abrir ferramentas"
+                title="Configurações"
+                aria-label="Configurações"
+                aria-haspopup="dialog"
               >
-                <span data-icon="SlidersHorizontal"></span
-                ><span>Ferramentas</span>
+                <span data-icon="Settings"></span>
               </button>
               <div class="primary-actions">
                 <button
@@ -333,486 +320,6 @@
               Recuperar do Firebase
             </button>
           </section>
-          <div class="workspace-toolbar">
-            <div
-              class="library-scope-tabs"
-              role="group"
-              aria-label="Tipo de arquivo"
-            >
-              <button class="library-scope-tab chip active" data-filter="all">
-                Todos
-              </button>
-              <button class="library-scope-tab chip" data-filter="image">
-                Fotos
-              </button>
-              <button class="library-scope-tab chip" data-filter="video">
-                Vídeos
-              </button>
-              <button class="library-scope-tab chip" data-filter="document">
-                Documentos
-              </button>
-            </div>
-
-            <div class="view-toggle" aria-label="Modos de visualizacao">
-              <span class="sr-only">Visualizar</span>
-              <button
-                class="view-btn active"
-                id="viewGrid"
-                type="button"
-                title="Grade"
-                aria-label="Visualizar em grade"
-                aria-pressed="true"
-              >
-                <span data-icon="LayoutGrid"></span>
-              </button>
-              <button
-                class="view-btn"
-                id="viewList"
-                type="button"
-                title="Lista"
-                aria-label="Visualizar em lista"
-                aria-pressed="false"
-              >
-                <span data-icon="List"></span>
-              </button>
-            </div>
-
-            <div class="toolbar-spacer"></div>
-
-            <div class="control-cluster sort-cluster">
-              <label class="sr-only" for="sortSelect">Ordenar arquivos</label>
-              <select
-                class="sort-select"
-                id="sortSelect"
-                title="Ordenar"
-                aria-label="Ordenar arquivos"
-              >
-                <option value="newest">Mais recentes</option>
-                <option value="oldest">Mais antigos</option>
-                <option value="name">Nome A-Z</option>
-                <option value="size">Tamanho</option>
-                <option value="type">Tipo</option>
-                <option value="rating">Melhor avaliação</option>
-              </select>
-              <label class="sr-only" for="ratingFilter">Avaliação mínima</label>
-              <select
-                id="ratingFilter"
-                class="sort-select"
-                aria-label="Avaliação mínima"
-              >
-                <option value="0">Todas as avaliações</option>
-                <option value="1">1+ estrela</option>
-                <option value="2">2+ estrelas</option>
-                <option value="3">3+ estrelas</option>
-                <option value="4">4+ estrelas</option>
-                <option value="5">5 estrelas</option>
-              </select>
-            </div>
-            <div class="toolbar-actions">
-              <button
-                class="utility-btn"
-                id="filterPanelToggle"
-                type="button"
-                aria-expanded="false"
-                aria-controls="filterPanel"
-              >
-                Filtros
-              </button>
-            </div>
-            <div class="trash-actions" id="trashActions" hidden>
-              <button class="utility-btn" id="btnRestoreTrash" type="button">
-                Restaurar
-              </button>
-              <button
-                class="utility-btn danger-inline"
-                id="btnEmptyTrash"
-                type="button"
-              >
-                Esvaziar
-              </button>
-            </div>
-          </div>
-
-          <div class="topbar-panel filter-panel" id="filterPanel" hidden>
-            <div class="panel-heading">
-              <span>Organizar a visualização</span>
-              <button
-                class="panel-close"
-                id="closeFilterPanel"
-                type="button"
-                aria-label="Fechar filtros"
-              >
-                <span data-icon="X"></span>
-              </button>
-            </div>
-            <div
-              class="smart-filter-row"
-              role="group"
-              aria-label="Filtros rápidos"
-            >
-              <button class="chip" data-filter="duplicates">Duplicados</button>
-              <button class="chip" data-filter="screenshots">Capturas</button>
-              <button class="chip" data-filter="untagged">Sem etiquetas</button>
-              <button class="chip" data-filter="largeVideos">
-                Vídeos grandes
-              </button>
-            </div>
-            <div class="panel-grid">
-              <label class="field-label" for="qualitySelect"
-                >Miniaturas
-                <select
-                  class="sort-select"
-                  id="qualitySelect"
-                  title="Qualidade das miniaturas"
-                >
-                  <option value="medium">Qualidade média</option>
-                  <option value="low">Qualidade baixa</option>
-                  <option value="high">Qualidade alta</option>
-                </select>
-              </label>
-              <label class="field-label" for="advFolderSelect"
-                >Coleção
-                <select
-                  class="sort-select adv-select"
-                  id="advFolderSelect"
-                  title="Filtrar por pasta"
-                >
-                  <option value="">Todas as pastas</option>
-                </select>
-              </label>
-              <label class="field-label" for="advPrioritySelect"
-                >Prioridade
-                <select
-                  class="sort-select adv-select"
-                  id="advPrioritySelect"
-                  title="Filtrar por prioridade"
-                >
-                  <option value="">Qualquer prioridade</option>
-                  <option value="normal">Normal</option>
-                  <option value="important">Importante</option>
-                  <option value="critical">Crítico</option>
-                </select>
-              </label>
-              <label class="field-label" for="advDateFrom"
-                >A partir de
-                <input
-                  class="date-input adv-select"
-                  id="advDateFrom"
-                  type="date"
-                  title="Data inicial"
-                />
-              </label>
-              <label class="field-label" for="advDateTo"
-                >Até
-                <input
-                  class="date-input adv-select"
-                  id="advDateTo"
-                  type="date"
-                  title="Data final"
-                />
-              </label>
-              <button
-                class="utility-btn panel-clear"
-                id="clearAdvancedBtn"
-                type="button"
-                title="Limpar filtros avancados"
-              >
-                Limpar filtros
-              </button>
-            </div>
-          </div>
-
-          <div class="topbar-panel tools-panel" id="toolsPanel" hidden>
-            <div class="panel-heading">
-              <span>Ferramentas e preferências</span>
-              <button
-                class="panel-close"
-                id="closeToolsPanel"
-                type="button"
-                aria-label="Fechar ferramentas"
-              >
-                <span data-icon="X"></span>
-              </button>
-            </div>
-            <div class="tools-status" aria-label="Status do aplicativo">
-              <span
-                class="sync-status"
-                id="syncStatus"
-                role="status"
-                aria-live="polite"
-                >Carregando biblioteca local…</span
-              >
-              <span
-                class="connection-status"
-                id="connectionStatus"
-                role="status"
-                aria-live="polite"
-                >Verificando conexão</span
-              >
-              <button
-                id="updateAppBtn"
-                class="utility-btn"
-                type="button"
-                hidden
-              >
-                Atualizar aplicativo
-              </button>
-            </div>
-            <div class="tools-quick-actions">
-              <button class="utility-btn" id="syncNowBtn" type="button">
-                Sincronizar agora
-              </button>
-              <button class="utility-btn" id="exportJsonBtn" type="button">
-                Fazer backup JSON
-              </button>
-              <button class="utility-btn" id="compactIndexesBtn" type="button">
-                Consolidar histórico do Drive
-              </button>
-              <button
-                class="utility-btn account-connect-btn"
-                id="accountConnectBtn"
-                type="button"
-                aria-haspopup="dialog"
-              >
-                Central de contas
-              </button>
-            </div>
-            <details class="tools-group">
-              <summary>Aparência e privacidade</summary>
-              <div class="settings-shortcuts">
-                <button
-                  class="utility-btn"
-                  id="privacyToggle"
-                  type="button"
-                  title="Modo discreto"
-                  aria-label="Modo discreto"
-                  aria-pressed="false"
-                >
-                  <span data-icon="ShieldAlert"></span
-                  ><span>Modo discreto</span>
-                </button>
-                <button
-                  class="utility-btn"
-                  id="privacyHide"
-                  type="button"
-                  title="Ocultar conteudo (Ctrl+Shift+H)"
-                  aria-label="Ocultar conteudo"
-                >
-                  <span data-icon="PanelLeftClose"></span
-                  ><span>Ocultar conteúdo</span>
-                </button>
-                <button
-                  class="theme-toggle"
-                  id="themeToggle"
-                  type="button"
-                  aria-label="Ativar modo escuro"
-                  title="Ativar modo escuro"
-                >
-                  <span class="theme-icon-moon" data-icon="Moon"></span
-                  ><span class="theme-icon-sun" data-icon="Sun"></span>
-                  <span id="themeToggleText">Ativar modo escuro</span>
-                </button>
-                <button
-                  class="utility-btn after-dark-toggle"
-                  id="afterDarkToggle"
-                  type="button"
-                  aria-label="Ativar tema After Dark"
-                  aria-pressed="false"
-                  title="Ativar tema After Dark"
-                >
-                  <span
-                    class="after-dark-symbol"
-                    data-icon="Spade"
-                    aria-hidden="true"
-                  ></span>
-                  <span id="afterDarkToggleText">Ativar tema After Dark</span>
-                </button>
-                <button
-                  class="utility-btn"
-                  id="openWallpaperStudio"
-                  type="button"
-                >
-                  <span data-icon="Images" aria-hidden="true"></span>
-                  Personalizar fundo da Biblioteca
-                </button>
-              </div>
-              <div class="privacy-settings">
-                <label
-                  >Prévia discreta
-                  <select id="privacyPreview" class="sort-select">
-                    <option value="blur">Desfocar</option>
-                    <option value="hide">Ocultar</option>
-                  </select></label
-                >
-                <label
-                  ><input id="privacyMute" type="checkbox" checked /> Silenciar
-                  no modo discreto</label
-                >
-              </div>
-            </details>
-            <details class="tools-group">
-              <summary>Visualização</summary>
-              <div class="advanced-views" aria-label="Mais visualizações">
-                <button
-                  class="view-btn"
-                  id="viewGallery"
-                  type="button"
-                  title="Galeria"
-                  aria-label="Visualizar galeria de midia"
-                  aria-pressed="false"
-                >
-                  <span data-icon="Images"></span>
-                </button>
-                <button
-                  class="view-btn view-text"
-                  id="viewFolders"
-                  type="button"
-                  title="Mostrar apenas pastas"
-                  aria-pressed="false"
-                >
-                  Pastas
-                </button>
-                <button
-                  class="view-btn view-text"
-                  id="viewTimeline"
-                  type="button"
-                  title="Linha do tempo"
-                  aria-pressed="false"
-                >
-                  Linha do tempo
-                </button>
-                <button
-                  class="view-btn view-text"
-                  id="viewManga"
-                  type="button"
-                  title="Ler imagens da pasta como mangá"
-                  aria-pressed="false"
-                >
-                  Mangá
-                </button>
-                <button
-                  class="view-btn view-text compact-toggle"
-                  id="viewDensity"
-                  type="button"
-                  title="Alternar compacto/detalhado"
-                  aria-pressed="false"
-                >
-                  Compacto
-                </button>
-                <button
-                  class="view-btn"
-                  id="viewSelect"
-                  type="button"
-                  title="Selecionar em lote"
-                  aria-label="Selecionar em lote"
-                  aria-pressed="false"
-                >
-                  <span data-icon="CheckSquare"></span>
-                </button>
-              </div>
-            </details>
-            <details class="tools-group">
-              <summary>Contas e atividades</summary>
-              <div class="control-cluster account-cluster">
-                <button
-                  class="utility-btn activity-center-btn"
-                  id="activityCenterBtn"
-                  type="button"
-                  aria-controls="uploadPanel"
-                  aria-expanded="false"
-                >
-                  Atividades <span id="activityCount" hidden>0</span>
-                </button>
-              </div>
-            </details>
-            <details class="tools-group">
-              <summary>Organização</summary>
-              <div class="tool-grid">
-                <button class="utility-btn" id="btnCheckFiles" type="button">
-                  Verificar arquivos
-                </button>
-                <button class="utility-btn" id="importUrlBtn" type="button">
-                  Importar URL
-                </button>
-                <button class="utility-btn" id="btnSlideshow" type="button">
-                  Apresentar
-                </button>
-                <button
-                  class="utility-btn"
-                  id="analyzePhotosBtn"
-                  type="button"
-                  title="Lê a data EXIF e identifica capturas de tela"
-                >
-                  Analisar fotos
-                </button>
-                <button
-                  class="utility-btn"
-                  id="tagManagerBtn"
-                  type="button"
-                  title="Renomear, recolorir, mesclar ou excluir etiquetas"
-                  aria-haspopup="dialog"
-                >
-                  Central de etiquetas
-                </button>
-              </div>
-            </details>
-            <details class="tools-group">
-              <summary>Backup e restauração</summary>
-              <div class="tool-grid">
-                <button class="utility-btn" id="exportCsvBtn" type="button">
-                  Exportar CSV
-                </button>
-                <button class="utility-btn" id="importJsonBtn" type="button">
-                  Restaurar JSON
-                </button>
-              </div>
-            </details>
-            <details class="tools-group">
-              <summary>Avançado e migração</summary>
-              <div class="tool-grid">
-                <button
-                  class="utility-btn"
-                  id="indexSearchBtn"
-                  type="button"
-                  title="Extrai texto localmente de imagens, PDFs e TXT"
-                >
-                  Indexar busca local
-                </button>
-                <button
-                  class="utility-btn"
-                  id="clearSearchIndexBtn"
-                  type="button"
-                  title="Remove apenas os textos extraídos deste navegador"
-                >
-                  Limpar índice local
-                </button>
-                <details class="advanced-migration">
-                  <summary>Avançado: migração</summary>
-                  <button
-                    class="utility-btn"
-                    id="migrateCloudinaryBtn"
-                    type="button"
-                    title="Copia arquivos antigos do Cloudinary para a conta Drive selecionada"
-                  >
-                    Migrar Cloudinary → Drive
-                  </button>
-                </details>
-                <button
-                  class="utility-btn"
-                  id="openDriveConfigBtn"
-                  type="button"
-                >
-                  Configurar conexão do Drive
-                </button>
-                <input
-                  id="backupInput"
-                  type="file"
-                  accept="application/json,.json"
-                  hidden
-                />
-              </div>
-            </details>
-          </div>
 
           <div class="bulk-bar" id="bulkBar" style="display: none">
             <span class="bulk-count" id="bulkCount">0 selecionados</span>
@@ -1083,7 +590,9 @@
           >
             <header class="library-page-header">
               <div>
-                <span class="eyebrow">BIBLIOTECA</span>
+                <div class="breadcrumb" id="breadcrumb">
+                  <span>Todos os Arquivos</span>
+                </div>
                 <h2 id="currentFolderTitle">Todos os arquivos</h2>
                 <p id="currentFolderMeta">Seu acervo completo.</p>
               </div>
@@ -1098,6 +607,200 @@
                 ><span id="createSubfolderLabel">Nova pasta</span>
               </button>
             </header>
+            <div class="workspace-toolbar">
+              <div
+                class="library-scope-tabs"
+                role="group"
+                aria-label="Tipo de arquivo"
+              >
+                <button class="library-scope-tab chip active" data-filter="all">
+                  Todos
+                </button>
+                <button class="library-scope-tab chip" data-filter="image">
+                  Fotos
+                </button>
+                <button class="library-scope-tab chip" data-filter="video">
+                  Vídeos
+                </button>
+                <button class="library-scope-tab chip" data-filter="document">
+                  Documentos
+                </button>
+              </div>
+
+              <div class="view-toggle" aria-label="Modos de visualizacao">
+                <span class="sr-only">Visualizar</span>
+                <button
+                  class="view-btn active"
+                  id="viewGrid"
+                  type="button"
+                  title="Grade"
+                  aria-label="Visualizar em grade"
+                  aria-pressed="true"
+                >
+                  <span data-icon="LayoutGrid"></span>
+                </button>
+                <button
+                  class="view-btn"
+                  id="viewList"
+                  type="button"
+                  title="Lista"
+                  aria-label="Visualizar em lista"
+                  aria-pressed="false"
+                >
+                  <span data-icon="List"></span>
+                </button>
+              </div>
+
+              <div class="toolbar-spacer"></div>
+
+              <div class="control-cluster sort-cluster">
+                <label class="sr-only" for="sortSelect">Ordenar arquivos</label>
+                <select
+                  class="sort-select"
+                  id="sortSelect"
+                  title="Ordenar"
+                  aria-label="Ordenar arquivos"
+                >
+                  <option value="newest">Mais recentes</option>
+                  <option value="oldest">Mais antigos</option>
+                  <option value="name">Nome A-Z</option>
+                  <option value="size">Tamanho</option>
+                  <option value="type">Tipo</option>
+                  <option value="rating">Melhor avaliação</option>
+                </select>
+              </div>
+              <div class="toolbar-actions">
+                <button
+                  class="utility-btn"
+                  id="filterPanelToggle"
+                  type="button"
+                  aria-expanded="false"
+                  aria-controls="filterPanel"
+                >
+                  <span aria-hidden="true" data-icon="SlidersHorizontal"></span>
+                  <span id="filterPanelLabel">Filtros</span>
+                </button>
+              </div>
+              <div class="trash-actions" id="trashActions" hidden>
+                <button class="utility-btn" id="btnRestoreTrash" type="button">
+                  Restaurar
+                </button>
+                <button
+                  class="utility-btn danger-inline"
+                  id="btnEmptyTrash"
+                  type="button"
+                >
+                  Esvaziar
+                </button>
+              </div>
+            </div>
+            <div class="topbar-panel filter-panel" id="filterPanel" hidden>
+              <div class="panel-heading">
+                <span>Organizar a visualização</span>
+                <button
+                  class="panel-close"
+                  id="closeFilterPanel"
+                  type="button"
+                  aria-label="Fechar filtros"
+                >
+                  <span data-icon="X"></span>
+                </button>
+              </div>
+              <div
+                class="smart-filter-row"
+                role="group"
+                aria-label="Filtros rápidos"
+              >
+                <button class="chip" data-filter="duplicates">
+                  Duplicados
+                </button>
+                <button class="chip" data-filter="screenshots">Capturas</button>
+                <button class="chip" data-filter="untagged">
+                  Sem etiquetas
+                </button>
+                <button class="chip" data-filter="largeVideos">
+                  Vídeos grandes
+                </button>
+              </div>
+              <div class="panel-grid">
+                <div class="field-label">
+                  <label for="ratingFilter">Avaliação mínima</label
+                  ><select
+                    id="ratingFilter"
+                    class="sort-select"
+                    aria-label="Avaliação mínima"
+                  >
+                    <option value="0">Todas as avaliações</option>
+                    <option value="1">1+ estrela</option>
+                    <option value="2">2+ estrelas</option>
+                    <option value="3">3+ estrelas</option>
+                    <option value="4">4+ estrelas</option>
+                    <option value="5">5 estrelas</option>
+                  </select>
+                </div>
+                <label class="field-label" for="qualitySelect"
+                  >Miniaturas
+                  <select
+                    class="sort-select"
+                    id="qualitySelect"
+                    title="Qualidade das miniaturas"
+                  >
+                    <option value="medium">Qualidade média</option>
+                    <option value="low">Qualidade baixa</option>
+                    <option value="high">Qualidade alta</option>
+                  </select>
+                </label>
+                <label class="field-label" for="advFolderSelect"
+                  >Coleção
+                  <select
+                    class="sort-select adv-select"
+                    id="advFolderSelect"
+                    title="Filtrar por pasta"
+                  >
+                    <option value="">Todas as pastas</option>
+                  </select>
+                </label>
+                <label class="field-label" for="advPrioritySelect"
+                  >Prioridade
+                  <select
+                    class="sort-select adv-select"
+                    id="advPrioritySelect"
+                    title="Filtrar por prioridade"
+                  >
+                    <option value="">Qualquer prioridade</option>
+                    <option value="normal">Normal</option>
+                    <option value="important">Importante</option>
+                    <option value="critical">Crítico</option>
+                  </select>
+                </label>
+                <label class="field-label" for="advDateFrom"
+                  >A partir de
+                  <input
+                    class="date-input adv-select"
+                    id="advDateFrom"
+                    type="date"
+                    title="Data inicial"
+                  />
+                </label>
+                <label class="field-label" for="advDateTo"
+                  >Até
+                  <input
+                    class="date-input adv-select"
+                    id="advDateTo"
+                    type="date"
+                    title="Data final"
+                  />
+                </label>
+                <button
+                  class="utility-btn panel-clear"
+                  id="clearAdvancedBtn"
+                  type="button"
+                  title="Limpar filtros avancados"
+                >
+                  Limpar filtros
+                </button>
+              </div>
+            </div>
 
             <section
               class="folder-children-section"
@@ -1106,7 +809,7 @@
               aria-label="Subpastas"
             >
               <div class="folder-children-heading">
-                <span class="eyebrow">DENTRO DESTA PASTA</span>
+                <span class="eyebrow">Pastas</span>
                 <span id="folderChildrenCount">0 subpastas</span>
               </div>
               <div class="folder-children-grid" id="folderChildrenGrid"></div>
@@ -1141,6 +844,7 @@
                 </button>
               </div>
             </div>
+            <h3 class="files-heading" id="filesHeading" hidden>Arquivos</h3>
             <div class="grid" id="fileGrid"></div>
             <div class="load-more-wrap">
               <button
@@ -1156,6 +860,516 @@
       </main>
     </div>
 
+    <div id="toolsPanel" class="modal-overlay settings-overlay" hidden>
+      <div class="settings-dialog">
+        <header class="settings-header">
+          <h2>
+            <span aria-hidden="true" data-icon="Settings"></span>Configurações
+          </h2>
+          <button
+            class="panel-close"
+            id="closeToolsPanel"
+            type="button"
+            aria-label="Fechar configurações"
+          >
+            <span data-icon="X"></span>
+          </button>
+        </header>
+        <div class="settings-layout">
+          <nav class="settings-nav" aria-label="Categorias de configurações">
+            <button
+              type="button"
+              data-category="general"
+              aria-controls="settings-general"
+              aria-current="true"
+            >
+              <span aria-hidden="true" data-icon="Settings"></span>Geral
+            </button>
+            <button
+              type="button"
+              data-category="appearance"
+              aria-controls="settings-appearance"
+            >
+              <span aria-hidden="true" data-icon="Sun"></span>Aparência
+            </button>
+            <button
+              type="button"
+              data-category="views"
+              aria-controls="settings-views"
+            >
+              <span aria-hidden="true" data-icon="LayoutGrid"></span
+              >Visualização
+            </button>
+            <button
+              type="button"
+              data-category="accounts"
+              aria-controls="settings-accounts"
+            >
+              <span aria-hidden="true" data-icon="Cloud"></span>Contas
+            </button>
+            <button
+              type="button"
+              data-category="sync"
+              aria-controls="settings-sync"
+            >
+              <span aria-hidden="true" data-icon="RefreshCw"></span
+              >Sincronização
+            </button>
+            <button
+              type="button"
+              data-category="privacy"
+              aria-controls="settings-privacy"
+            >
+              <span aria-hidden="true" data-icon="ShieldAlert"></span
+              >Privacidade
+            </button>
+            <button
+              type="button"
+              data-category="organize"
+              aria-controls="settings-organize"
+            >
+              <span aria-hidden="true" data-icon="Folder"></span>Organização
+            </button>
+            <button
+              type="button"
+              data-category="backup"
+              aria-controls="settings-backup"
+            >
+              <span aria-hidden="true" data-icon="HardDrive"></span>Backup
+            </button>
+            <button
+              type="button"
+              data-category="advanced"
+              aria-controls="settings-advanced"
+            >
+              <span aria-hidden="true" data-icon="SlidersHorizontal"></span
+              >Avançado
+            </button>
+          </nav>
+          <div class="settings-content">
+            <section id="settings-general" aria-labelledby="title-general">
+              <h3 id="title-general">Aplicativo</h3>
+              <p>Acompanhe a conexão e as atividades deste dispositivo.</p>
+              <div class="settings-controls">
+                <div class="tools-status" aria-label="Status do aplicativo">
+                  <span
+                    class="sync-status"
+                    id="syncStatus"
+                    role="status"
+                    aria-live="polite"
+                    >Carregando biblioteca local…</span
+                  >
+                  <span
+                    class="connection-status"
+                    id="connectionStatus"
+                    role="status"
+                    aria-live="polite"
+                    >Verificando conexão</span
+                  >
+                  <button
+                    id="updateAppBtn"
+                    class="utility-btn"
+                    type="button"
+                    hidden
+                  >
+                    Atualizar aplicativo
+                  </button>
+                </div>
+                <button
+                  class="utility-btn activity-center-btn"
+                  id="activityCenterBtn"
+                  type="button"
+                  aria-controls="uploadPanel"
+                  aria-expanded="false"
+                >
+                  Atividades <span id="activityCount" hidden>0</span>
+                </button>
+              </div>
+            </section>
+            <section
+              id="settings-appearance"
+              aria-labelledby="title-appearance"
+              hidden
+            >
+              <h3 id="title-appearance">Aparência</h3>
+              <p>Personalize a aparência do seu Vault.</p>
+              <div class="settings-controls">
+                <fieldset>
+                  <legend>Tema da interface</legend>
+                  <div class="theme-options">
+                    <label class="theme-option"
+                      ><input
+                        type="radio"
+                        name="vault-theme"
+                        value="light"
+                      /><span class="theme-preview light" aria-hidden="true"
+                        ><i></i><i></i><i></i><i></i></span
+                      ><span>Claro</span></label
+                    ><label class="theme-option"
+                      ><input
+                        type="radio"
+                        name="vault-theme"
+                        value="dark"
+                      /><span class="theme-preview dark" aria-hidden="true"
+                        ><i></i><i></i><i></i><i></i></span
+                      ><span>Escuro</span></label
+                    ><label class="theme-option"
+                      ><input
+                        type="radio"
+                        name="vault-theme"
+                        value="classic"
+                      /><span class="theme-preview classic" aria-hidden="true"
+                        ><i></i><i></i><i></i><i></i></span
+                      ><span>Vault Classic</span></label
+                    >
+                  </div>
+                </fieldset>
+                <fieldset>
+                  <legend>Cor de destaque</legend>
+                  <div class="accent-options">
+                    <label class="accent-option" title="Do tema"
+                      ><input
+                        type="radio"
+                        aria-label="Do tema"
+                        name="vault-accent"
+                        value="default" /><span style="--swatch: #79c9a5"
+                        ><span
+                          aria-hidden="true"
+                          data-icon="Check"
+                        ></span></span></label
+                    ><label class="accent-option" title="Azul"
+                      ><input
+                        type="radio"
+                        aria-label="Azul"
+                        name="vault-accent"
+                        value="blue" /><span style="--swatch: #99b4ff"
+                        ><span
+                          aria-hidden="true"
+                          data-icon="Check"
+                        ></span></span></label
+                    ><label class="accent-option" title="Violeta"
+                      ><input
+                        type="radio"
+                        aria-label="Violeta"
+                        name="vault-accent"
+                        value="violet" /><span style="--swatch: #c0a6ed"
+                        ><span
+                          aria-hidden="true"
+                          data-icon="Check"
+                        ></span></span></label
+                    ><label class="accent-option" title="Pêssego"
+                      ><input
+                        type="radio"
+                        aria-label="Pêssego"
+                        name="vault-accent"
+                        value="peach" /><span style="--swatch: #ecaa7d"
+                        ><span
+                          aria-hidden="true"
+                          data-icon="Check"
+                        ></span></span></label
+                    ><label class="accent-option" title="Rosa"
+                      ><input
+                        type="radio"
+                        aria-label="Rosa"
+                        name="vault-accent"
+                        value="rose" /><span style="--swatch: #e89aaa"
+                        ><span
+                          aria-hidden="true"
+                          data-icon="Check"
+                        ></span></span></label
+                    ><label class="accent-option" title="Cinza"
+                      ><input
+                        type="radio"
+                        aria-label="Cinza"
+                        name="vault-accent"
+                        value="slate" /><span style="--swatch: #b2becb"
+                        ><span
+                          aria-hidden="true"
+                          data-icon="Check"
+                        ></span></span
+                    ></label>
+                  </div>
+                </fieldset>
+                <label class="settings-row"
+                  >Densidade da interface<select id="interfaceDensity">
+                    <option value="comfortable">Confortável</option>
+                    <option value="compact">Compacta</option>
+                  </select></label
+                ><label class="settings-row"
+                  >Reduzir animações<input
+                    type="checkbox"
+                    id="reduceMotion"
+                    role="switch" /></label
+                ><button
+                  class="utility-btn after-dark-toggle"
+                  id="afterDarkToggle"
+                  type="button"
+                  aria-label="Ativar tema After Dark"
+                  aria-pressed="false"
+                  title="Ativar tema After Dark"
+                >
+                  <span
+                    class="after-dark-symbol"
+                    data-icon="Spade"
+                    aria-hidden="true"
+                  ></span>
+                  <span id="afterDarkToggleText">Ativar tema After Dark</span>
+                </button>
+                <button
+                  class="utility-btn"
+                  id="openWallpaperStudio"
+                  type="button"
+                >
+                  <span data-icon="Images" aria-hidden="true"></span>
+                  Personalizar fundo da Biblioteca
+                </button>
+              </div>
+            </section>
+            <section id="settings-views" aria-labelledby="title-views" hidden>
+              <h3 id="title-views">Visualização</h3>
+              <p>Escolha como navegar e selecionar arquivos.</p>
+              <div class="settings-controls">
+                <div class="advanced-views" aria-label="Mais visualizações">
+                  <button
+                    class="view-btn"
+                    id="viewGallery"
+                    type="button"
+                    title="Galeria"
+                    aria-label="Visualizar galeria de midia"
+                    aria-pressed="false"
+                  >
+                    <span data-icon="Images"></span> Galeria
+                  </button>
+                  <button
+                    class="view-btn view-text"
+                    id="viewFolders"
+                    type="button"
+                    title="Mostrar apenas pastas"
+                    aria-pressed="false"
+                  >
+                    Pastas
+                  </button>
+                  <button
+                    class="view-btn view-text"
+                    id="viewTimeline"
+                    type="button"
+                    title="Linha do tempo"
+                    aria-pressed="false"
+                  >
+                    Linha do tempo
+                  </button>
+                  <button
+                    class="view-btn view-text"
+                    id="viewManga"
+                    type="button"
+                    title="Ler imagens da pasta como mangá"
+                    aria-pressed="false"
+                  >
+                    Mangá
+                  </button>
+                  <button
+                    class="view-btn view-text compact-toggle"
+                    id="viewDensity"
+                    type="button"
+                    title="Alternar compacto/detalhado"
+                    aria-pressed="false"
+                  >
+                    Compacto
+                  </button>
+                  <button
+                    class="view-btn"
+                    id="viewSelect"
+                    type="button"
+                    title="Selecionar em lote"
+                    aria-label="Selecionar em lote"
+                    aria-pressed="false"
+                  >
+                    <span data-icon="CheckSquare"></span> Seleção em lote
+                  </button>
+                </div>
+              </div>
+            </section>
+            <section
+              id="settings-accounts"
+              aria-labelledby="title-accounts"
+              hidden
+            >
+              <h3 id="title-accounts">Contas</h3>
+              <p>Conecte contas e configure o acesso ao Google Drive.</p>
+              <div class="settings-controls">
+                <button
+                  class="utility-btn account-connect-btn"
+                  id="accountConnectBtn"
+                  type="button"
+                  aria-haspopup="dialog"
+                >
+                  Central de contas
+                </button>
+                <button
+                  class="utility-btn"
+                  id="openDriveConfigBtn"
+                  type="button"
+                >
+                  Configurar conexão do Drive
+                </button>
+              </div>
+            </section>
+            <section id="settings-sync" aria-labelledby="title-sync" hidden>
+              <h3 id="title-sync">Sincronização</h3>
+              <p>Atualize os arquivos e acompanhe o estado do Drive.</p>
+              <div class="settings-controls">
+                <output id="settingsSyncSummary"></output
+                ><button class="utility-btn" id="syncNowBtn" type="button">
+                  Sincronizar agora
+                </button>
+              </div>
+            </section>
+            <section
+              id="settings-privacy"
+              aria-labelledby="title-privacy"
+              hidden
+            >
+              <h3 id="title-privacy">Privacidade</h3>
+              <p>Controle a visibilidade das prévias e o áudio do acervo.</p>
+              <div class="settings-controls">
+                <button
+                  class="utility-btn"
+                  id="privacyToggle"
+                  type="button"
+                  title="Modo discreto"
+                  aria-label="Modo discreto"
+                  aria-pressed="false"
+                >
+                  <span data-icon="ShieldAlert"></span
+                  ><span>Modo discreto</span>
+                </button>
+                <button
+                  class="utility-btn"
+                  id="privacyHide"
+                  type="button"
+                  title="Ocultar conteudo (Ctrl+Shift+H)"
+                  aria-label="Ocultar conteudo"
+                >
+                  <span data-icon="PanelLeftClose"></span
+                  ><span>Ocultar conteúdo</span>
+                </button>
+                <div class="privacy-settings">
+                  <label
+                    >Prévia discreta
+                    <select id="privacyPreview" class="sort-select">
+                      <option value="blur">Desfocar</option>
+                      <option value="hide">Ocultar</option>
+                    </select></label
+                  >
+                  <label
+                    ><input id="privacyMute" type="checkbox" checked />
+                    Silenciar no modo discreto</label
+                  >
+                </div>
+              </div>
+            </section>
+            <section
+              id="settings-organize"
+              aria-labelledby="title-organize"
+              hidden
+            >
+              <h3 id="title-organize">Organização</h3>
+              <p>Gerencie arquivos, etiquetas e metadados.</p>
+              <div class="settings-controls">
+                <button class="utility-btn" id="btnCheckFiles" type="button">
+                  Verificar arquivos
+                </button>
+                <button class="utility-btn" id="importUrlBtn" type="button">
+                  Importar URL
+                </button>
+                <button class="utility-btn" id="btnSlideshow" type="button">
+                  Apresentar
+                </button>
+                <button
+                  class="utility-btn"
+                  id="analyzePhotosBtn"
+                  type="button"
+                  title="Lê a data EXIF e identifica capturas de tela"
+                >
+                  Analisar fotos
+                </button>
+                <button
+                  class="utility-btn"
+                  id="tagManagerBtn"
+                  type="button"
+                  title="Renomear, recolorir, mesclar ou excluir etiquetas"
+                  aria-haspopup="dialog"
+                >
+                  Central de etiquetas
+                </button>
+              </div>
+            </section>
+            <section id="settings-backup" aria-labelledby="title-backup" hidden>
+              <h3 id="title-backup">Backup e restauração</h3>
+              <p>Exporte uma cópia do catálogo ou restaure um backup.</p>
+              <div class="settings-controls">
+                <button class="utility-btn" id="exportJsonBtn" type="button">
+                  Fazer backup JSON
+                </button>
+                <button class="utility-btn" id="exportCsvBtn" type="button">
+                  Exportar CSV
+                </button>
+                <button class="utility-btn" id="importJsonBtn" type="button">
+                  Restaurar JSON
+                </button>
+                <input
+                  id="backupInput"
+                  type="file"
+                  accept="application/json,.json"
+                  hidden
+                />
+              </div>
+            </section>
+            <section
+              id="settings-advanced"
+              aria-labelledby="title-advanced"
+              hidden
+            >
+              <h3 id="title-advanced">Avançado e migração</h3>
+              <p>Gerencie o índice de busca e o histórico do acervo.</p>
+              <div class="settings-controls">
+                <button
+                  class="utility-btn"
+                  id="indexSearchBtn"
+                  type="button"
+                  title="Extrai texto localmente de imagens, PDFs e TXT"
+                >
+                  Indexar busca local
+                </button>
+                <button
+                  class="utility-btn"
+                  id="clearSearchIndexBtn"
+                  type="button"
+                  title="Remove apenas os textos extraídos deste navegador"
+                >
+                  Limpar índice local
+                </button>
+                <button
+                  class="utility-btn"
+                  id="compactIndexesBtn"
+                  type="button"
+                >
+                  Consolidar histórico do Drive
+                </button>
+                <button
+                  class="utility-btn"
+                  id="migrateCloudinaryBtn"
+                  type="button"
+                  title="Copia arquivos antigos do Cloudinary para a conta Drive selecionada"
+                >
+                  Migrar Cloudinary → Drive
+                </button>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
     <!-- MODAL: Nova Pasta -->
     <div class="modal-overlay" id="folderModal">
       <div class="modal">

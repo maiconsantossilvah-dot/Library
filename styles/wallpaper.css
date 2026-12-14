@@ -1,3 +1,4 @@
+@layer components {
 .vault-reimagined[data-section="wallpaper"] .workspace-toolbar {
   display: none;
 }
@@ -679,4 +680,6 @@
   .wallpaper-canvas-wrap canvas.portrait {
     max-height: 50vh;
   }
+}
+
 }

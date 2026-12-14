@@ -49,6 +49,7 @@ const staticFiles = [
   "oauth-complete.js",
   "privacy-init.js",
   "legal.css",
+  "styles/tokens.css",
   "privacy.html",
   "terms.html",
   "styles/wallpaper.css",

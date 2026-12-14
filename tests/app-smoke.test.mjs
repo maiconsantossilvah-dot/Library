@@ -40,17 +40,20 @@ test("biblioteca completa: inicializar offline, navegar e pesquisar sem exceçõ
   w.localStorage.setItem("vault_theme", "dark");
   await import("../app.js");
   await new Promise((r) => setTimeout(r, 150));
-  const themeToggle = document.getElementById("themeToggle");
+  const themeInput = (name) =>
+    document.querySelector('[name="vault-theme"][value="' + name + '"]');
   assert.equal(
     document.body.dataset.theme,
     "dark",
     "restores saved dark theme",
   );
-  assert.equal(themeToggle.getAttribute("aria-label"), "Ativar modo claro");
-  themeToggle.click();
+  assert.equal(themeInput("dark").checked, true);
+  themeInput("light").click();
   assert.equal(document.body.dataset.theme, "light");
   assert.equal(w.localStorage.getItem("vault_theme"), "light");
-  themeToggle.click();
+  themeInput("classic").click();
+  assert.equal(document.documentElement.dataset.palette, "classic");
+  themeInput("dark").click();
   assert.equal(document.body.dataset.theme, "dark");
   assert.equal(w.localStorage.getItem("vault_theme"), "dark");
   const afterDarkToggle = document.getElementById("afterDarkToggle");
@@ -66,6 +69,23 @@ test("biblioteca completa: inicializar offline, navegar e pesquisar sem exceçõ
   afterDarkToggle.click();
   assert.equal(document.body.dataset.visualTheme, "default");
   assert.equal(w.localStorage.getItem("vault_theme"), "dark");
+  const settings = document.getElementById("toolsPanel");
+  const toggle = document.getElementById("toolsPanelToggle");
+  toggle.click();
+  for (const category of settings.querySelectorAll("[data-category]")) {
+    category.click();
+    const visible = settings.querySelectorAll(
+      ".settings-content > section:not([hidden])",
+    );
+    assert.equal(visible.length, 1);
+    assert.equal(visible[0].id, category.getAttribute("aria-controls"));
+    assert.equal(category.getAttribute("aria-current"), "true");
+  }
+  document.getElementById("closeToolsPanel").click();
+  document.getElementById("syncSummaryBtn").click();
+  assert.equal(document.getElementById("settings-sync").hidden, false);
+  document.getElementById("closeToolsPanel").click();
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
   assert.ok(document.querySelectorAll("svg.lucide").length > 20);
   document.getElementById("skipConfig").click();
   for (

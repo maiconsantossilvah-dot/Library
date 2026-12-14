@@ -3,6 +3,7 @@
 // + Selecao em lote   + Subpastas   + Favoritos   + Botao config
 // ============================================================
 
+import { installAppearance, preferredScrollBehavior } from "./modules/appearance.js";
 import {
   openLocalStore,
   collection,
@@ -358,10 +359,6 @@ const folderModalContext = $("folderModalContext");
 const folderDestination = $("folderDestination");
 const navHome = $("navHome");
 const navFiles = $("navFiles");
-const themeToggle = $("themeToggle");
-const themeToggleText = $("themeToggleText");
-const afterDarkToggle = $("afterDarkToggle");
-const afterDarkToggleText = $("afterDarkToggleText");
 const loadMoreBtn = $("loadMoreBtn");
 const advFolderSelect = $("advFolderSelect");
 const advPrioritySelect = $("advPrioritySelect");
@@ -447,7 +444,6 @@ const connectionStatus = $("connectionStatus");
 
 // ??? Config persistence ???????????????????????????????????
 const CFG_KEY = "vault_config_v2";
-const THEME_KEY = "vault_theme";
 
 function persistNavigationMemory() {
   try {
@@ -464,60 +460,7 @@ function persistNavigationMemory() {
   }
 }
 
-function preferredTheme() {
-  const saved = localStorage.getItem(THEME_KEY);
-  if (saved === "light" || saved === "dark" || saved === "after-dark")
-    return saved;
-  return window.matchMedia?.("(prefers-color-scheme: dark)").matches
-    ? "dark"
-    : "light";
-}
-
-function applyTheme(theme, options = {}) {
-  const nextTheme = ["dark", "after-dark"].includes(theme) ? theme : "light";
-  const isAfterDark = nextTheme === "after-dark";
-  const isDark = nextTheme !== "light";
-  document.body.dataset.theme = isDark ? "dark" : "light";
-  document.body.dataset.visualTheme = isAfterDark ? "after-dark" : "default";
-  document.documentElement.style.colorScheme = isDark ? "dark" : "light";
-  if (options.persist !== false) localStorage.setItem(THEME_KEY, nextTheme);
-  themeToggle?.setAttribute(
-    "aria-label",
-    isDark ? "Ativar modo claro" : "Ativar modo escuro",
-  );
-  themeToggle?.setAttribute(
-    "title",
-    isDark ? "Ativar modo claro" : "Ativar modo escuro",
-  );
-  themeToggle?.setAttribute("aria-pressed", isDark ? "true" : "false");
-  if (themeToggleText)
-    themeToggleText.textContent = isDark
-      ? "Ativar modo claro"
-      : "Ativar modo escuro";
-  const afterDarkLabel = isAfterDark
-    ? "Desativar tema After Dark"
-    : "Ativar tema After Dark";
-  afterDarkToggle?.setAttribute("aria-label", afterDarkLabel);
-  afterDarkToggle?.setAttribute("title", afterDarkLabel);
-  afterDarkToggle?.setAttribute("aria-pressed", String(isAfterDark));
-  if (afterDarkToggleText) afterDarkToggleText.textContent = afterDarkLabel;
-  document
-    .querySelector('meta[name="theme-color"]')
-    ?.setAttribute(
-      "content",
-      isAfterDark ? "#140d15" : isDark ? "#151b18" : "#f3f0e8",
-    );
-}
-
-themeToggle?.addEventListener("click", () => {
-  applyTheme(document.body.dataset.theme === "dark" ? "light" : "dark");
-});
-afterDarkToggle?.addEventListener("click", () => {
-  applyTheme(
-    document.body.dataset.visualTheme === "after-dark" ? "dark" : "after-dark",
-  );
-});
-applyTheme(preferredTheme(), { persist: false });
+installAppearance();
 syncSectionUI();
 
 function loadConfig() {
@@ -2647,7 +2590,7 @@ function updateLibraryWorkspaceHeader() {
       : selectedTagNames.length
         ? `Etiqueta${selectedTagNames.length > 1 ? "s" : ""}: ${selectedTagNames.join(", ")}`
         : scopeTitle ||
-          (isRoot ? "Todos os arquivos" : folder?.name || "Pasta");
+          (isRoot ? "Biblioteca" : folder?.name || "Pasta");
   if (currentFolderMeta) {
     const fileText = `${directFiles} arquivo${directFiles === 1 ? "" : "s"}`;
     const folderText = `${directFolders} subpasta${directFolders === 1 ? "" : "s"}`;
@@ -2692,7 +2635,7 @@ function renderFolderChildrenSection() {
     folderMatchesSearch,
   );
   folderChildrenSection.hidden = children.length === 0;
-  folderChildrenCount.textContent = `${children.length} subpasta${children.length === 1 ? "" : "s"}`;
+  folderChildrenCount.textContent = String(children.length);
   const fragment = document.createDocumentFragment();
   children.forEach((folder) =>
     fragment.appendChild(makeFolderCard(folder, countFilesInFolder(folder.id))),
@@ -2761,6 +2704,9 @@ function renderGrid() {
         : visibleFiles.map(makeFileCard);
   }
 
+  const filesHeading = $("filesHeading");
+  filesHeading.hidden = itemCount === 0;
+  filesHeading.textContent = (navState.viewMode === "folders" ? "Pastas" : "Arquivos") + " · " + itemCount;
   updateEmptyState(itemCount + visibleSubfolders);
   const fragment = document.createDocumentFragment();
   elements.forEach((element) => fragment.appendChild(element));
@@ -2894,7 +2840,7 @@ function updateEmptyState(itemCount) {
 
 function updateContextualActions() {
   const filterCount = Object.values(advancedFilters).filter(Boolean).length;
-  $("filterPanelToggle").textContent = filterCount
+  $("filterPanelLabel").textContent = filterCount
     ? `Filtros (${filterCount})`
     : "Filtros";
   if (trashActions) trashActions.hidden = navState.contentScope !== "trash";
@@ -3444,9 +3390,9 @@ function makeFileCard(file) {
                <div class="file-action-menu" role="menu">
                  <button class="file-menu-item permanent-delete" type="button" role="menuitem">Excluir definitivo</button>
                </div>`
-              : `<button class="file-action-btn move-btn" title="Mover para pasta">Mover</button>
-               <button class="file-action-btn action-menu-btn" title="Mais opcoes" aria-label="Mais opcoes" aria-expanded="false" type="button">${icon("MoreHorizontal")}</button>
+              : `<button class="file-action-btn action-menu-btn" title="Mais opcoes" aria-label="Mais opcoes" aria-expanded="false" type="button">${icon("MoreHorizontal")}</button>
                <div class="file-action-menu" role="menu">
+                 <button class="file-menu-item move-btn" type="button" role="menuitem">Mover para pasta</button>
                  <button class="file-menu-item description-btn" type="button" role="menuitem">Descricao</button>
                  <button class="file-menu-item rename-btn" type="button" role="menuitem">Renomear</button>
                  <button class="file-menu-item info-btn" type="button" role="menuitem">Info completa</button>
@@ -7297,7 +7243,7 @@ function navigateManga(direction) {
   if (mangaState.mode === "vertical") {
     mangaStage.scrollBy({
       top: direction * Math.max(320, mangaStage.clientHeight * 0.82),
-      behavior: "smooth",
+      behavior: preferredScrollBehavior(),
     });
     return;
   }
@@ -8395,6 +8341,23 @@ $("filterPanelToggle").onclick = () =>
     toolsPanel,
     $("toolsPanelToggle"),
   );
+function selectSettingsCategory(key) {
+  for (const button of toolsPanel.querySelectorAll("[data-category]")) {
+    const active = button.dataset.category === key;
+    document.getElementById(button.getAttribute("aria-controls")).hidden = !active;
+    if (active) button.setAttribute("aria-current", "true");
+    else button.removeAttribute("aria-current");
+  }
+  toolsPanel.querySelector(".settings-content").scrollTop = 0;
+}
+toolsPanel.addEventListener("click", (event) => {
+  const category = event.target.closest("[data-category]");
+  if (category) selectSettingsCategory(category.dataset.category);
+  if (event.target === toolsPanel ||
+      event.target.closest("#activityCenterBtn,.advanced-views button,#btnSlideshow,#privacyHide")) {
+    setPanelOpen(toolsPanel, $("toolsPanelToggle"), false);
+  }
+});
 $("toolsPanelToggle").onclick = () =>
   togglePanel(
     toolsPanel,
@@ -8404,8 +8367,8 @@ $("toolsPanelToggle").onclick = () =>
   );
 $("syncSummaryBtn").onclick = () => {
   setPanelOpen(filterPanel, $("filterPanelToggle"), false);
+  selectSettingsCategory("sync");
   setPanelOpen(toolsPanel, $("toolsPanelToggle"), true);
-  $("syncNowBtn").focus();
 };
 $("openDriveConfigBtn").onclick = () => openConfigModal(true);
 $("closeFilterPanel").onclick = () =>
@@ -9470,10 +9433,22 @@ async function refreshSyncStatus() {
     state = "connected";
     label = "Drive conectado";
   }
-  badge.dataset.state = state;
+  if (badge.dataset.state !== state) {
+    const symbols = {
+      synced: "Check",
+      connected: "Cloud",
+      pending: "Clock3",
+      syncing: "RefreshCw",
+      error: "ShieldAlert",
+      disconnected: "Cloud",
+    };
+    badge.querySelector(".sync-summary-icon").innerHTML = icon(symbols[state]);
+    badge.dataset.state = state;
+  }
   text.textContent = label;
+  $("settingsSyncSummary").textContent = label;
   void refreshHallSyncStatus();
-  badge.title = `${label}. Abrir ferramentas e sincronização.`;
+  badge.title = `${label}. Abrir configurações de sincronização.`;
   badge.setAttribute("aria-label", badge.title);
 }
 async function refreshHallSyncStatus() {
