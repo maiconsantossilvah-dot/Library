@@ -8,6 +8,7 @@ const DRIVE_SCOPE = [
   "https://www.googleapis.com/auth/userinfo.email",
 ].join(" ");
 const FOLDER_MIME = "application/vnd.google-apps.folder";
+const UPLOAD_CHUNK_SIZE = 8 * 1024 * 1024;
 const ACCOUNT_SLOT_PATTERN = /^ac[1-9]\d{0,61}$/;
 
 let identityPromise;
@@ -466,9 +467,11 @@ export class GoogleDriveManager {
         }
         this.onSessionInvalid?.(normalized, payload);
       }
-      throw new Error(
+      const error = new Error(
         driveErrorMessage(payload, `Erro ${response.status} no Google Drive`),
       );
+      error.status = response.status;
+      throw error;
     }
     return payload;
   }
@@ -509,14 +512,14 @@ export class GoogleDriveManager {
     return created.id;
   }
 
-  async listIndexFiles(slot, parentId) {
+  async listIndexFiles(slot) {
     const files = [];
     let pageToken = "";
     do {
       const params = new URLSearchParams({
         q: "trashed = false and appProperties has { key='vaultIndex' and value='3' }",
         pageSize: "1000",
-        fields: "nextPageToken,files(id,name)",
+        fields: "nextPageToken,files(id,name,version)",
         ...(pageToken ? { pageToken } : {}),
       });
       const page = await this.request(slot, `${DRIVE_API}/files?${params}`);
@@ -524,6 +527,43 @@ export class GoogleDriveManager {
       pageToken = page.nextPageToken || "";
     } while (pageToken);
     return files;
+  }
+
+  async getIndexChangeToken(slot) {
+    const result = await this.request(
+      slot,
+      `${DRIVE_API}/changes/startPageToken`,
+    );
+    if (!result.startPageToken)
+      throw new Error("O Drive não retornou o cursor de sincronização.");
+    return result.startPageToken;
+  }
+
+  async listIndexChanges(slot, pageToken) {
+    const changes = new Map();
+    let newStartPageToken;
+    do {
+      const params = new URLSearchParams({
+        pageToken,
+        spaces: "drive",
+        pageSize: "1000",
+        fields:
+          "nextPageToken,newStartPageToken,changes(fileId,removed,file(trashed,version,appProperties))",
+      });
+      const page = await this.request(slot, `${DRIVE_API}/changes?${params}`);
+      for (const { fileId: id, removed, file } of page.changes || []) {
+        if (!id) continue;
+        if (removed || file?.trashed) changes.set(id, { id, removed: true });
+        else if (file?.appProperties?.vaultIndex === "3")
+          changes.set(id, { id, version: file.version });
+        else if (file) changes.set(id, { id, removed: true });
+      }
+      pageToken = page.nextPageToken;
+      newStartPageToken = page.newStartPageToken;
+    } while (pageToken);
+    if (!newStartPageToken)
+      throw new Error("O Drive não retornou o próximo cursor.");
+    return { files: [...changes.values()], pageToken: newStartPageToken };
   }
 
   uploadIndex(slot, parentId, content) {
@@ -572,7 +612,11 @@ export class GoogleDriveManager {
 
   async moveFile(slot, fileId, targetParentId) {
     const current = await this.getMetadata(slot, fileId, "id,parents");
-    const removeParents = (current.parents || []).join(",");
+    if (current.parents?.length === 1 && current.parents[0] === targetParentId)
+      return current;
+    const removeParents = (current.parents || [])
+      .filter((parentId) => parentId !== targetParentId)
+      .join(",");
     const params = new URLSearchParams({
       addParents: targetParentId,
       fields: "id,parents",
@@ -582,6 +626,37 @@ export class GoogleDriveManager {
       slot,
       `${DRIVE_API}/files/${encodeURIComponent(fileId)}?${params}`,
       { method: "PATCH" },
+    );
+  }
+
+  async listFolderChildren(slot, folderId) {
+    const files = [];
+    const literal = folderId.replace(/[\\']/g, "\\$&");
+    let pageToken;
+    do {
+      const params = new URLSearchParams({
+        q: "'" + literal + "' in parents and trashed = false",
+        fields: "nextPageToken,files(id)",
+        spaces: "drive",
+        pageSize: "1000",
+        ...(pageToken ? { pageToken } : {}),
+      });
+      const page = await this.request(slot, `${DRIVE_API}/files?${params}`);
+      files.push(...(page.files || []));
+      pageToken = page.nextPageToken;
+    } while (pageToken);
+    return files;
+  }
+
+  trashFile(slot, folderId) {
+    return this.request(
+      slot,
+      `${DRIVE_API}/files/${encodeURIComponent(folderId)}?fields=id,trashed`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ trashed: true }),
+      },
     );
   }
 
@@ -596,7 +671,7 @@ export class GoogleDriveManager {
   getMetadata(
     slot,
     fileId,
-    fields = "id,name,mimeType,size,thumbnailLink,webViewLink,webContentLink,imageMediaMetadata,videoMediaMetadata,parents,trashed",
+    fields = "id,name,mimeType,size,sha256Checksum,md5Checksum,thumbnailLink,webViewLink,webContentLink,imageMediaMetadata,videoMediaMetadata,parents,trashed",
   ) {
     return this.request(
       slot,
@@ -634,13 +709,16 @@ export class GoogleDriveManager {
     return `https://drive.google.com/drive/folders/${encodeURIComponent(folderId)}${authUser}`;
   }
 
-  async getBlob(slot, fileId, allowRetry = true, { signal } = {}) {
+  async getBlob(slot, fileId, allowRetry = true, { signal, range } = {}) {
     const normalized = normalizeSlot(slot);
     const session = await this.getValidSession(normalized);
     const response = await fetch(
       `${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`,
       {
-        headers: { Authorization: `Bearer ${session.accessToken}` },
+        headers: {
+          Authorization: `Bearer ${session.accessToken}`,
+          ...(range ? { Range: `bytes=${range.start}-${range.end - 1}` } : {}),
+        },
         signal,
       },
     );
@@ -650,21 +728,71 @@ export class GoogleDriveManager {
         this.sessions.delete(normalized);
         if (allowRetry && this.getAccount(normalized)?.persistentAvailable) {
           await this.getValidSession(normalized, { forceRefresh: true });
-          return this.getBlob(normalized, fileId, false, { signal });
+          return this.getBlob(normalized, fileId, false, { signal, range });
         }
         this.onSessionInvalid?.(normalized, payload);
       }
-      throw new Error(
+      const error = new Error(
         driveErrorMessage(
           payload,
           "Nao foi possivel baixar o arquivo do Drive",
         ),
       );
+      error.status = response.status;
+      throw error;
     }
-    return response.blob();
+    if (!range) return response.blob();
+    const expected = range.end - range.start;
+    const contentRange = response.headers.get("content-range");
+    if (
+      response.status !== 206 ||
+      (contentRange &&
+        !contentRange.startsWith(`bytes ${range.start}-${range.end - 1}/`))
+    ) {
+      await response.body?.cancel();
+      throw new Error("O Drive não confirmou o intervalo solicitado.");
+    }
+    const chunk = await response.blob();
+    if (chunk.size !== expected)
+      throw new Error("O Drive devolveu um trecho incompleto.");
+    return chunk;
   }
 
-  async uploadFile(slot, file, parentId, { onProgress, onXhr, signal } = {}) {
+  async reserveFileId(slot) {
+    const result = await this.request(
+      slot,
+      `${DRIVE_API}/files/generateIds?count=1`,
+    );
+    if (!result.ids?.[0])
+      throw new Error("O Drive não retornou um ID para o envio.");
+    return result.ids[0];
+  }
+
+  async findUploadedFile(slot, fileId, expectedSize) {
+    let confirmed;
+    try {
+      confirmed = await this.getMetadata(slot, fileId);
+    } catch (error) {
+      if (error.status === 404) return null;
+      throw error;
+    }
+    if (
+      confirmed.trashed ||
+      confirmed.id !== fileId ||
+      (expectedSize && Number(confirmed.size) !== expectedSize)
+    )
+      throw new Error(
+        "O arquivo encontrado no Drive não corresponde ao envio pendente.",
+      );
+    return confirmed;
+  }
+
+  async uploadFile(
+    slot,
+    file,
+    parentId,
+    { fileId, readChunk, onProgress, onXhr, signal } = {},
+  ) {
     const normalized = normalizeSlot(slot);
     const session = await this.getValidSession(normalized);
     if (!file.size)
@@ -672,9 +800,14 @@ export class GoogleDriveManager {
         "O arquivo está vazio (0 B). Verifique o original no computador antes de enviar.",
       );
     const fields =
-      "id,name,mimeType,size,thumbnailLink,webViewLink,webContentLink,imageMediaMetadata,videoMediaMetadata,parents";
+      "id,name,mimeType,size,sha256Checksum,md5Checksum,thumbnailLink,webViewLink,webContentLink,imageMediaMetadata,videoMediaMetadata,parents";
     const mimeType = file.type || "application/octet-stream";
-    const metadata = { name: file.name, mimeType, parents: [parentId] };
+    const metadata = {
+      ...(fileId ? { id: fileId } : {}),
+      name: file.name,
+      mimeType,
+      parents: [parentId],
+    };
     let startResponse;
     try {
       startResponse = await fetch(
@@ -698,6 +831,14 @@ export class GoogleDriveManager {
       throw error;
     }
     if (!startResponse.ok) {
+      if (fileId && startResponse.status === 409) {
+        const confirmed = await this.findUploadedFile(
+          normalized,
+          fileId,
+          file.size,
+        );
+        if (confirmed) return confirmed;
+      }
       const payload = await parseResponse(startResponse);
       if (startResponse.status === 401) {
         this.sessions.delete(normalized);
@@ -716,26 +857,34 @@ export class GoogleDriveManager {
 
     const uploaded = await transferResumable(
       file,
-      (offset) =>
-        this.sendUploadXhr(
+      async (offset) => {
+        const end = readChunk
+          ? Math.min(offset + UPLOAD_CHUNK_SIZE, file.size)
+          : file.size;
+        const body = readChunk
+          ? await readChunk(offset, end)
+          : offset
+            ? file.slice(offset)
+            : file;
+        return this.sendUploadXhr(
           normalized,
           "PUT",
           uploadUrl,
-          offset ? file.slice(offset) : file,
+          body,
           {
             "Content-Type": mimeType,
-            ...(offset
-              ? {
-                  "Content-Range": `bytes ${offset}-${file.size - 1}/${file.size}`,
-                }
+            ...(offset || readChunk
+              ? { "Content-Range": `bytes ${offset}-${end - 1}/${file.size}` }
               : {}),
           },
           {
             onProgress: (loaded) => onProgress?.(loaded + offset, file.size),
             onXhr,
             signal,
+            chunked: !!readChunk,
           },
-        ),
+        );
+      },
       () =>
         fetch(uploadUrl, {
           method: "PUT",
@@ -744,9 +893,9 @@ export class GoogleDriveManager {
         }),
       { signal },
     );
-    if (!uploaded?.id)
+    if (!uploaded?.id || (fileId && uploaded.id !== fileId))
       throw new Error(
-        "O Drive não confirmou o arquivo enviado. Tente novamente.",
+        "O Drive não confirmou o ID do arquivo enviado. Tente novamente.",
       );
     if (uploaded.size === undefined || Number(uploaded.size) !== file.size) {
       const confirmed = await this.getMetadata(normalized, uploaded.id);
@@ -765,7 +914,7 @@ export class GoogleDriveManager {
     url,
     body,
     headers,
-    { onProgress, onXhr, signal },
+    { onProgress, onXhr, signal, chunked },
   ) {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) {
@@ -789,7 +938,12 @@ export class GoogleDriveManager {
           payload = JSON.parse(xhr.responseText || "{}");
         } catch {}
         if (xhr.status >= 200 && xhr.status < 300) resolve(payload);
-        else {
+        else if (chunked && xhr.status === 308) {
+          const range = xhr
+            .getResponseHeader("Range")
+            ?.match(/^bytes=0-(\d+)$/);
+          resolve({ nextOffset: range ? Number(range[1]) + 1 : 0 });
+        } else {
           if (xhr.status === 401) {
             this.sessions.delete(slot);
             this.onSessionInvalid?.(slot, payload);

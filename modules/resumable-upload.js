@@ -45,7 +45,20 @@ export async function transferResumable(
       }
     }
     try {
-      return await send(offset);
+      while (true) {
+        check();
+        const response = await send(offset);
+        if (response?.nextOffset === undefined) return response;
+        if (
+          !Number.isSafeInteger(response.nextOffset) ||
+          response.nextOffset <= offset ||
+          response.nextOffset >= file.size
+        )
+          throw new Error(
+            "O Drive ainda não confirmou o próximo trecho do envio.",
+          );
+        offset = response.nextOffset;
+      }
     } catch (error) {
       if (
         error.name === "AbortError" ||

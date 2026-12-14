@@ -26,7 +26,7 @@ const css = await build({
   outdir: "dist/assets",
   entryNames: "styles-[hash]",
   assetNames: "[name]-[hash]",
-  loader: { ".png": "file" },
+  loader: { ".webp": "file" },
   minify: true,
   metafile: true,
 });
@@ -51,16 +51,46 @@ const staticFiles = [
   "legal.css",
   "privacy.html",
   "terms.html",
+  "styles/wallpaper.css",
 ];
-await Promise.all(staticFiles.map((file) => fs.copyFile(file, `dist/${file}`)));
+await Promise.all([
+  fs.mkdir("dist/vendor", { recursive: true }),
+  fs.mkdir("dist/styles", { recursive: true }),
+]);
+const copiedFiles = [
+  ...staticFiles.map((file) => [file, `dist/${file}`]),
+  ["modules/file-hash-worker.js", "dist/assets/file-hash-worker.js"],
+  ["vendor/sha256.js", "dist/vendor/sha256.js"],
+  ["vendor/sha256.LICENSE", "dist/vendor/sha256.LICENSE"],
+];
+await Promise.all(
+  copiedFiles.map(([source, target]) => fs.copyFile(source, target)),
+);
+const relative = (file) => "./" + file.replace("dist/", "");
+const optionalAssets = Object.keys(css.metafile.outputs)
+  .filter((file) => file.endsWith(".webp"))
+  .map(relative);
 const assets = [
-  ...staticFiles,
+  ...copiedFiles.map(([, target]) => target),
   ...Object.keys(js.metafile.outputs),
   ...Object.keys(css.metafile.outputs),
-].map((p) => "./" + p.replace("dist/", ""));
+]
+  .map(relative)
+  .filter(
+    (file) => !optionalAssets.includes(file) && !file.endsWith(".LICENSE"),
+  );
 const workerSource = await fs.readFile("sw.js", "utf8");
 const version = createHash("sha256")
-  .update(html + JSON.stringify(assets) + workerSource)
+  .update(
+    html +
+      JSON.stringify(assets) +
+      workerSource +
+      (
+        await Promise.all(
+          copiedFiles.map(([source]) => fs.readFile(source, "utf8")),
+        )
+      ).join("\n"),
+  )
   .digest("hex")
   .slice(0, 12);
 const worker = workerSource
@@ -71,6 +101,10 @@ const worker = workerSource
   .replace(
     /const SOURCE_ASSETS = \[[\s\S]*?\];/,
     `const SOURCE_ASSETS = ${JSON.stringify(assets)};`,
+  )
+  .replace(
+    /const OPTIONAL_ASSETS = \[[\s\S]*?\];/,
+    `const OPTIONAL_ASSETS = ${JSON.stringify(optionalAssets)};`,
   );
 new Script(worker, { filename: "sw.js" });
 await fs.writeFile("dist/sw.js", worker);

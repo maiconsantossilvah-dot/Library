@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { hashBrowserFile } from "../modules/file-hash.js";
+import { createByteLimiter } from "../modules/async-queue.js";
 import { GoogleDriveManager } from "../modules/google-drive.js";
 
 function connectedManager(onSessionInvalid) {
@@ -87,6 +90,132 @@ test("arquivo pequeno envia os bytes por sessão retomável", async () => {
     globalThis.fetch = originalFetch;
     xhr.restore();
   }
+});
+
+test("retentativa com ID reservado recupera o envio confirmado pelo Drive", async (t) => {
+  const manager = connectedManager();
+  const file = new File(["conteúdo"], "arquivo.txt", { type: "text/plain" });
+  const methods = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const path = new URL(url).pathname;
+    methods.push([path, options.method || "GET"]);
+    if (path.endsWith("/generateIds"))
+      return Response.json({ ids: ["reservado"] });
+    if (options.method === "POST") {
+      assert.equal(JSON.parse(options.body).id, "reservado");
+      return Response.json(
+        { error: { message: "Já existe" } },
+        { status: 409 },
+      );
+    }
+    return Response.json({ id: "reservado", size: String(file.size) });
+  });
+  const fileId = await manager.reserveFileId("ac1");
+  const uploaded = await manager.uploadFile("ac1", file, "pasta", { fileId });
+  assert.equal(uploaded.id, "reservado");
+  assert.deepEqual(methods, [
+    ["/drive/v3/files/generateIds", "GET"],
+    ["/upload/drive/v3/files", "POST"],
+    ["/drive/v3/files/reservado", "GET"],
+  ]);
+});
+
+test("cópia entre contas solicita e envia um trecho por vez", async (t) => {
+  const chunkSize = 8 * 1024 * 1024;
+  const fileSize = chunkSize + 3;
+  const requests = [];
+  const manager = connectedManager();
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (options.method === "POST")
+      return new Response(null, {
+        headers: { location: "https://upload.example/session" },
+      });
+    assert.match(url, /alt=media/);
+    const matched = options.headers.Range.match(/^bytes=(\d+)-(\d+)$/);
+    const [start, end] = matched.slice(1).map(Number);
+    requests.push(["download", start, end]);
+    return new Response(new Uint8Array(end - start + 1), {
+      status: 206,
+      headers: { "Content-Range": `bytes ${start}-${end}/${fileSize}` },
+    });
+  });
+  const originalXHR = globalThis.XMLHttpRequest;
+  t.after(() => {
+    globalThis.XMLHttpRequest = originalXHR;
+  });
+  globalThis.XMLHttpRequest = class {
+    upload = {};
+    headers = {};
+    open() {}
+    setRequestHeader(name, value) {
+      this.headers[name] = value;
+    }
+    getResponseHeader(name) {
+      return name === "Range" ? `bytes=0-${chunkSize - 1}` : null;
+    }
+    send(blob) {
+      requests.push(["upload", this.headers["Content-Range"], blob.size]);
+      this.status = blob.size === chunkSize ? 308 : 200;
+      this.responseText =
+        this.status === 200
+          ? JSON.stringify({ id: "copy", size: String(fileSize) })
+          : "";
+      this.onload();
+      this.onloadend();
+    }
+  };
+  const uploaded = await manager.uploadFile(
+    "ac1",
+    { name: "file", size: fileSize },
+    "root",
+    {
+      fileId: "copy",
+      readChunk: (start, end) =>
+        manager.getBlob("ac1", "original", true, {
+          range: { start, end },
+        }),
+    },
+  );
+  assert.equal(uploaded.id, "copy");
+  assert.deepEqual(requests, [
+    ["download", 0, chunkSize - 1],
+    ["upload", `bytes 0-${chunkSize - 1}/${fileSize}`, chunkSize],
+    ["download", chunkSize, fileSize - 1],
+    ["upload", `bytes ${chunkSize}-${fileSize - 1}/${fileSize}`, 3],
+  ]);
+});
+
+test("hash em partes preserva SHA-256 e a fila respeita o limite de bytes", async () => {
+  const bytes = new Uint8Array(1024 * 1024 + 5).fill(47);
+  const blob = new Blob([bytes]);
+  const file = {
+    size: blob.size,
+    slice: (...args) => blob.slice(...args),
+    arrayBuffer: () =>
+      assert.fail("O arquivo grande não deve ser lido por inteiro."),
+  };
+  assert.equal(
+    await hashBrowserFile(file),
+    createHash("sha256").update(bytes).digest("hex"),
+  );
+
+  const reserve = createByteLimiter(10);
+  const release = await reserve(8);
+  const controller = new AbortController();
+  const blocked = reserve(3, controller.signal);
+  controller.abort();
+  await assert.rejects(blocked, { name: "AbortError" });
+  const releaseTwo = await reserve(2);
+  let started = false;
+  const waiting = reserve(5).then((next) => {
+    started = true;
+    return next;
+  });
+  await Promise.resolve();
+  assert.equal(started, false);
+  release();
+  (await waiting)();
+  releaseTwo();
 });
 
 test("arquivos grandes continuam com sessão resumível", async () => {

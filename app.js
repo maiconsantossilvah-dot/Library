@@ -21,6 +21,10 @@ import {
   allRecords,
   updateCatalogBatch,
   restoreCatalogRecords,
+  reserveTransfer,
+  clearTransfer,
+  completeAccountMove,
+  compactDriveIndexes,
 } from "./modules/local-store.js";
 import { createHall } from "./modules/hall.js";
 import { planFolderLinks } from "./modules/linked-folders.js";
@@ -48,10 +52,8 @@ import { registerPwa } from "./modules/pwa.js";
 import { installPrivacy } from "./modules/privacy.js";
 import { installPrivateVault } from "./modules/vault-interface.js";
 import { installVideoScenes, captureCover } from "./modules/video-scenes.js";
-import { createMural } from "./modules/mural.js";
-import { createWallpaperStudio } from "./modules/wallpaper.js";
 import { createLibraryWallpaper } from "./modules/library-wallpaper.js";
-import { runLimitedQueue } from "./modules/async-queue.js";
+import { createByteLimiter, runLimitedQueue } from "./modules/async-queue.js";
 import { hashBrowserFile } from "./modules/file-hash.js";
 import { comparePageFiles } from "./modules/page-order.js";
 import { createMangaPreloader } from "./modules/manga-preloader.js";
@@ -210,6 +212,7 @@ const VIEW_BUTTONS = {
 const UPLOAD_CONCURRENCY = 3;
 const SMALL_UPLOAD_CONCURRENCY = 5;
 const SMALL_UPLOAD_LIMIT = 5 * 1024 * 1024;
+const reserveTransferBytes = createByteLimiter(32 * 1024 * 1024);
 const FOLDER_NAME_LIMIT = 200;
 const DEFAULT_PERSISTENT_AUTH_API_URL =
   "https://vault-auth.maiconsantossilvah-captura.workers.dev";
@@ -1752,6 +1755,19 @@ accountsModal?.addEventListener("keydown", (event) => {
 });
 
 // ??? índice local listeners ??????????????????????????????????
+let catalogRenderQueued = false;
+
+function scheduleCatalogRender() {
+  if (catalogRenderQueued) return;
+  catalogRenderQueued = true;
+  queueMicrotask(() => {
+    catalogRenderQueued = false;
+    renderTagSearchOptions();
+    renderGrid();
+    renderAccountCenter();
+  });
+}
+
 function listenFolders() {
   if (unsubFolders) unsubFolders();
   unsubFolders = onSnapshot(
@@ -1771,9 +1787,10 @@ function listenFolders() {
       renderBreadcrumb();
       renderFolderList();
       populateFolderFilter();
-      renderTagSearchOptions();
-      renderGrid();
-      renderAccountCenter();
+      scheduleCatalogRender();
+      scrubPrivateTraces(snap.protectedRecords).catch((error) =>
+        console.warn("Limpeza de dados privados pendente", error),
+      );
     },
     (err) => {
       openConfigModal(true);
@@ -1792,22 +1809,14 @@ function listenFiles() {
     (snap) => {
       files = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       files.forEach((file) => localTextSearch.unblock(file.id));
-      void allRecords(db)
-        .then((rows) =>
-          scrubPrivateTraces(
-            rows.filter((row) => !row.removed && row.data?.privateVault),
-          ),
-        )
-        .catch((error) =>
-          console.warn("Limpeza de dados privados pendente", error),
-        );
+      scrubPrivateTraces(snap.protectedRecords).catch((error) =>
+        console.warn("Limpeza de dados privados pendente", error),
+      );
       refreshLegacyNotice();
       rebuildFileIndexes();
-      renderTagSearchOptions();
       updateStorageUI();
       scheduleDashboardUpdate();
-      renderGrid();
-      renderAccountCenter();
+      scheduleCatalogRender();
     },
     (err) => {
       openConfigModal(true);
@@ -3011,6 +3020,7 @@ function dateValue(value) {
 }
 
 function fileMatchesSearch(file) {
+  if (!currentSearch && !activeSearchTags.size) return true;
   const tags = normalizeTagEntries(file.tags);
   const fileTagKeys = new Set(tags.map(tagKey));
   if (
@@ -5058,40 +5068,78 @@ async function executeCopyFileAcrossAccounts(file, options) {
   cancelCopy.onclick = () => copyController.abort();
   itemEl.querySelector(".upload-item-top").append(cancelCopy);
   let copySaved = false;
+  let transfer;
+  let releaseBytes;
+  const fingerprint = JSON.stringify([
+    deleteOriginal ? "move" : "copy",
+    sourceSlot,
+    file.driveFileId,
+    targetSlot,
+    targetFolderId,
+  ]);
   try {
     if (
       !driveManager.isConnected(sourceSlot) ||
       !driveManager.isConnected(targetSlot)
     )
       throw new Error("Uma das contas perdeu a conexão durante a cópia.");
-    const blob = await driveManager.getBlob(
+    releaseBytes = await reserveTransferBytes(file.size, copyController.signal);
+    transfer = await reserveTransfer(db, fingerprint, () =>
+      driveManager.reserveFileId(targetSlot),
+    );
+    const original = await driveManager.findUploadedFile(
       sourceSlot,
       file.driveFileId,
-      true,
-      { signal: copyController.signal },
     );
-    const source = new File([blob], file.name || "arquivo", {
-      type: file.mimeType || blob.type || "application/octet-stream",
-    });
-    const targetFolder = targetFolderId ? getFolder(targetFolderId) : null;
-    const driveParentId = targetFolder
-      ? await ensureFolderOnDrive(targetFolder, targetSlot)
-      : await driveManager.ensureRootFolder(targetSlot);
-    status.textContent = "Enviando para a conta de destino...";
-    const metadata = await driveManager.uploadFile(
-      targetSlot,
-      source,
-      driveParentId,
-      {
-        signal: copyController.signal,
-        onProgress: (loaded, total) => {
-          const pct = total ? Math.round((loaded / total) * 100) : 0;
-          bar.style.width = `${pct}%`;
-          status.textContent = `Copiando · ${pct}%`;
+    const previousCopy = fileById.get(transfer.catalogId);
+    if (!original && (!deleteOriginal || !previousCopy))
+      throw new Error("O Drive não encontrou o arquivo original.");
+    let metadata = transfer.resumed
+      ? await driveManager.findUploadedFile(
+          targetSlot,
+          transfer.driveId,
+          Number(original?.size || previousCopy?.size) || 0,
+        )
+      : null;
+    if (!metadata) {
+      if (!original)
+        throw new Error("O Drive não encontrou a cópia de destino.");
+      const source = {
+        name: file.name || "arquivo",
+        type: original.mimeType || file.mimeType || "application/octet-stream",
+        size: Number(original.size),
+      };
+      if (!Number.isSafeInteger(source.size) || source.size <= 0)
+        throw new Error("O Drive não informou o tamanho do arquivo original.");
+      const targetFolder = targetFolderId ? getFolder(targetFolderId) : null;
+      const driveParentId = targetFolder
+        ? await ensureFolderOnDrive(targetFolder, targetSlot)
+        : await driveManager.ensureRootFolder(targetSlot);
+      status.textContent = "Enviando para a conta de destino...";
+      metadata = await driveManager.uploadFile(
+        targetSlot,
+        source,
+        driveParentId,
+        {
+          fileId: transfer.driveId,
+          signal: copyController.signal,
+          readChunk: (start, end) =>
+            driveManager.getBlob(sourceSlot, file.driveFileId, true, {
+              signal: copyController.signal,
+              range: { start, end },
+            }),
+          onProgress: (loaded, total) => {
+            const pct = total ? Math.round((loaded / total) * 100) : 0;
+            bar.style.width = `${pct}%`;
+            status.textContent = `Copiando · ${pct}%`;
+          },
         },
-      },
-    );
+      );
+    }
+    if (original) verifyDriveCopy(original, metadata);
+    const { id: originalId, ...catalogMetadata } = file;
     const copiedRecord = {
+      ...(deleteOriginal ? catalogMetadata : {}),
       name: file.name,
       provider: "google-drive",
       accountSlot: targetSlot,
@@ -5121,10 +5169,11 @@ async function executeCopyFileAcrossAccounts(file, options) {
       rating: file.rating || 0,
       takenAt: file.takenAt || file.eventDate || file.createdAt,
       playbackPosition: file.playbackPosition || 0,
-      copiedFromFileId: file.id,
-      createdAt: serverTimestamp(),
+      copiedFromFileId: originalId,
+      createdAt: deleteOriginal ? file.createdAt : serverTimestamp(),
     };
-    await addDoc(collection(db, "vault_files"), copiedRecord);
+    if (!fileById.has(transfer.catalogId))
+      await setDoc(doc(db, "vault_files", transfer.catalogId), copiedRecord);
     copySaved = true;
     cancelCopy.disabled = true;
     itemEl.dataset.cancellable = "false";
@@ -5135,8 +5184,13 @@ async function executeCopyFileAcrossAccounts(file, options) {
       );
     if (deleteOriginal) {
       status.textContent = "Cópia confirmada. Excluindo o original...";
-      await finalizeCopiedOriginalDeletion(file, sourceSlot);
+      await finalizeCopiedOriginalDeletion(
+        file,
+        sourceSlot,
+        transfer.catalogId,
+      );
     }
+    await clearTransfer(db, transfer).catch(console.warn);
     itemEl.dataset.status = "complete";
     itemEl.classList.add("upload-complete");
     bar.style.width = "100%";
@@ -5159,16 +5213,24 @@ async function executeCopyFileAcrossAccounts(file, options) {
     itemEl.dataset.status = "error";
     itemEl.classList.add("upload-error");
     if (copySaved && deleteOriginal) {
-      status.innerHTML = `A cópia foi concluída, mas o original não pôde ser excluído. <button class="upload-retry" type="button">Tentar excluir original</button>`;
-      status.querySelector(".upload-retry").onclick = async () => {
+      status.innerHTML = `A cópia foi concluída. A movimentação ainda precisa ser finalizada. <button class="upload-retry" type="button">Finalizar movimentação</button>`;
+      const retry = status.querySelector(".upload-retry");
+      retry.onclick = async () => {
+        retry.disabled = true;
         try {
-          await finalizeCopiedOriginalDeletion(file, sourceSlot);
+          await finalizeCopiedOriginalDeletion(
+            file,
+            sourceSlot,
+            transfer.catalogId,
+          );
+          await clearTransfer(db, transfer).catch(console.warn);
           itemEl.dataset.status = "complete";
           itemEl.classList.remove("upload-error");
           itemEl.classList.add("upload-complete");
           status.textContent = "Original excluído; movimentação concluída";
           updateActivityCenter();
         } catch (deleteError) {
+          retry.disabled = false;
           showToast(
             friendlyDriveError(
               deleteError,
@@ -5180,7 +5242,10 @@ async function executeCopyFileAcrossAccounts(file, options) {
           );
         }
       };
-      showToast("A cópia está segura, mas o original ainda existe.", "error");
+      showToast(
+        "Cópia salva. Movimentação incompleta: " + error.message,
+        "error",
+      );
       updateActivityCenter();
       return;
     }
@@ -5197,21 +5262,60 @@ async function executeCopyFileAcrossAccounts(file, options) {
     };
     showToast(message, "error");
   } finally {
+    releaseBytes?.();
     activeUploads.delete(copyId);
     cancelCopy.remove();
     updateActivityCenter();
   }
 }
 
-async function finalizeCopiedOriginalDeletion(file, sourceSlot) {
-  try {
-    await driveManager.deleteFile(sourceSlot, file.driveFileId);
-  } catch (error) {
-    if (!/not found|404|File not found/i.test(String(error?.message || "")))
-      throw error;
+function verifyDriveCopy(original, copy) {
+  const checksum =
+    original.sha256Checksum && copy.sha256Checksum
+      ? "sha256Checksum"
+      : "md5Checksum";
+  if (
+    Number(original.size) !== Number(copy.size) ||
+    (original[checksum] &&
+      copy[checksum] &&
+      original[checksum] !== copy[checksum])
+  )
+    throw new Error("A cópia no Drive difere do arquivo original.");
+}
+
+async function finalizeCopiedOriginalDeletion(file, sourceSlot, targetId) {
+  const source = fileById.get(file.id);
+  const target = fileById.get(targetId);
+  if (
+    !target ||
+    target.deletedAt ||
+    (source && (source.deletedAt || source.driveFileId !== file.driveFileId))
+  )
+    throw new Error(
+      "Os registros mudaram. Confira a origem e a cópia na biblioteca.",
+    );
+
+  if (source) {
+    const copy = await driveManager.findUploadedFile(
+      recordAccountSlot(target),
+      target.driveFileId,
+    );
+    if (!copy) throw new Error("O Drive não encontrou a cópia de destino.");
+    const original = await driveManager.findUploadedFile(
+      sourceSlot,
+      source.driveFileId,
+    );
+    if (original) {
+      verifyDriveCopy(original, copy);
+      try {
+        await driveManager.deleteFile(sourceSlot, source.driveFileId);
+      } catch (error) {
+        if (error.status !== 404) throw error;
+      }
+    }
   }
-  await deleteDoc(doc(db, "vault_files", file.id));
-  await localTextSearch.remove(file.id);
+  await completeAccountMove(db, file.id, targetId);
+  await localTextSearch.remove(file.id).catch(console.warn);
 }
 
 $("btnNewFolder").onclick = () => openFolderCreateDialog(ROOT_ID);
@@ -5394,49 +5498,89 @@ async function deleteFile(file) {
   }
 }
 
-async function emptyTrash() {
-  const trashed = files.filter((f) => f.deletedAt && matchesAccountView(f));
-  if (!trashed.length) {
-    showToast("Lixeira vazia");
-    return;
-  }
-  const confirmed = await openConfirmDialog({
-    title: "Esvaziar lixeira",
-    message: `Excluir definitivamente ${trashed.length} registro(s) da lixeira?`,
-    confirmText: "Esvaziar",
-    danger: true,
-  });
-  if (!confirmed) return;
-  for (const file of trashed) {
-    try {
-      await deleteStoredFilePermanently(file);
-      await deleteDoc(doc(db, "vault_files", file.id));
-      await localTextSearch.remove(file.id);
-    } catch {}
-  }
-  addHistory(`Lixeira esvaziada: ${trashed.length} item(s)`);
-  showToast("Lixeira esvaziada", "success");
-}
+let trashOperationInProgress = false;
 
-async function restoreTrash() {
-  const trashed = files.filter((f) => f.deletedAt && matchesAccountView(f));
+async function applyTrashBatch(restore) {
+  if (trashOperationInProgress) return;
+  const trashed = files.filter(
+    (file) => file.deletedAt && matchesAccountView(file),
+  );
   if (!trashed.length) {
-    showToast("Nada para restaurar");
+    showToast(restore ? "Nada para restaurar" : "Lixeira vazia");
     return;
   }
-  const confirmed = await openConfirmDialog({
-    title: "Restaurar lixeira",
-    message: `Restaurar ${trashed.length} arquivo(s) da lixeira?`,
-    confirmText: "Restaurar",
-  });
-  if (!confirmed) return;
-  for (const file of trashed) {
-    try {
-      await updateDoc(doc(db, "vault_files", file.id), { deletedAt: null });
-    } catch {}
+  const action = restore ? "Restaurar" : "Esvaziar";
+  trashOperationInProgress = true;
+  try {
+    const confirmed = await openConfirmDialog({
+      title: `${action} lixeira`,
+      message: restore
+        ? `Restaurar ${trashed.length} arquivo(s) da lixeira?`
+        : `Excluir definitivamente ${trashed.length} registro(s) da lixeira?`,
+      confirmText: action,
+      danger: !restore,
+    });
+    if (!confirmed) return;
+
+    const deletedRemotely = new Set();
+    let remaining = trashed.map((file) => file.id);
+    let completed = 0;
+    let skipped = 0;
+    do {
+      const failures = [];
+      for (const id of remaining) {
+        const file = fileById.get(id);
+        if (!file?.deletedAt) {
+          skipped++;
+          continue;
+        }
+        try {
+          const ref = doc(db, "vault_files", id);
+          if (restore) {
+            await updateDoc(ref, { deletedAt: null });
+          } else {
+            if (!deletedRemotely.has(id)) {
+              await deleteStoredFilePermanently(file);
+              deletedRemotely.add(id);
+            }
+            await deleteDoc(ref);
+            localTextSearch
+              .remove(id)
+              .catch((error) =>
+                console.warn("Limpeza do índice local pendente", error),
+              );
+          }
+          completed++;
+        } catch (error) {
+          failures.push({ id, message: error.message });
+        }
+      }
+      remaining = failures.map(({ id }) => id);
+      const summary =
+        `${completed} ${restore ? "restaurado(s)" : "excluído(s)"}` +
+        (skipped ? ` · ${skipped} já fora da lixeira` : "") +
+        (remaining.length ? ` · ${remaining.length} com erro` : "");
+      showToast(summary, remaining.length ? "error" : "success");
+      if (
+        !remaining.length ||
+        !(await openConfirmDialog({
+          title: "Operação parcial na lixeira",
+          message: `${summary}. ${failures[0].message}`,
+          confirmText: "Tentar novamente",
+          danger: !restore,
+        }))
+      )
+        break;
+    } while (remaining.length);
+    if (completed)
+      addHistory(
+        restore
+          ? `Itens restaurados: ${completed}`
+          : `Itens excluídos: ${completed}`,
+      );
+  } finally {
+    trashOperationInProgress = false;
   }
-  addHistory(`Lixeira restaurada: ${trashed.length} item(s)`);
-  showToast("Arquivos restaurados", "success");
 }
 async function restoreFile(file) {
   try {
@@ -6070,47 +6214,88 @@ async function shareFile(file) {
 }
 
 // ??? Delete folder ????????????????????????????????????????
+let folderDeletionInProgress = false;
+
 async function deleteFolder(folderId, name) {
-  const descendantFolderIds = getDescendantFolderIds(folderId);
-  const affectedFolderIds = [folderId, ...descendantFolderIds];
-  const count = files.filter((f) =>
-    affectedFolderIds.includes(f.folderId),
-  ).length;
+  if (folderDeletionInProgress) return;
+  const folder = getFolder(folderId);
+  if (!folder) return;
+  const descendantFolderIds = getDescendantFolderIds(
+    folderId,
+    (id) => folderChildrenByParent.get(id) || [],
+  );
+  const affectedFolderIds = new Set([folderId, ...descendantFolderIds]);
+  const affectedFiles = files.filter((file) =>
+    affectedFolderIds.has(file.folderId),
+  );
+  const count = affectedFiles.length;
   const subCount = descendantFolderIds.length;
   let msg = `Excluir a pasta "${name}"?`;
   if (count > 0) msg += `\n${count} arquivo(s) voltarao para a pasta pai.`;
   if (subCount > 0) msg += `\n${subCount} subpasta(s) tambem serao excluidas.`;
-  const confirmed = await openConfirmDialog({
-    title: "Excluir pasta",
-    message: msg,
-    confirmText: "Excluir",
-    danger: true,
-  });
-  if (!confirmed) return;
-
-  // Move todos os arquivos da pasta e das subpastas para o pai.
-  const parentId = folders.find((f) => f.id === folderId)?.parentId || null;
-  const folder = getFolder(folderId);
+  msg += "\nAs pastas vazias no Drive serão enviadas à lixeira.";
+  const parentId = folder.parentId || null;
+  folderDeletionInProgress = true;
   try {
-    for (const f of files.filter((x) =>
-      affectedFolderIds.includes(x.folderId),
-    )) {
-      await moveStoredFileTo(f, parentId);
-      await updateDoc(doc(db, "vault_files", f.id), { folderId: parentId });
+    const confirmed = await openConfirmDialog({
+      title: "Excluir pasta",
+      message: msg,
+      confirmText: "Excluir",
+      danger: true,
+    });
+    if (!confirmed) return;
+
+    const remoteFolders = new Map();
+    for (const id of [...affectedFolderIds].reverse()) {
+      const linkedIds = normalizeFolder(getFolder(id)).driveFolderIds;
+      for (const [slot, driveId] of Object.entries(linkedIds)) {
+        if (driveId && isDriveAccountSlot(slot))
+          remoteFolders.set(`${slot}/${driveId}`, { slot, driveId });
+      }
     }
-    const slot = recordAccountSlot(folder);
-    if (folder?.driveFolderId && slot !== "legacy") {
+    const knownItems = new Set(remoteFolders.keys());
+    for (const file of affectedFiles) {
+      if (isGoogleDriveRecord(file))
+        knownItems.add(`${recordAccountSlot(file)}/${file.driveFileId}`);
+    }
+    const nonemptyMessage =
+      "A pasta tem itens no Drive que não podem ser movidos pelo catálogo. Verifique o cofre e o conteúdo da pasta antes de tentar de novo.";
+    for (const { slot, driveId } of remoteFolders.values()) {
       if (!driveManager?.isConnected(slot))
         throw new Error(
-          `Conecte ${slot.toUpperCase()} para excluir a pasta no Drive`,
+          `Reconecte ${slotTag(slot)} para verificar a pasta no Drive.`,
         );
-      await driveManager.deleteFile(slot, folder.driveFolderId);
+      const children = await driveManager.listFolderChildren(slot, driveId);
+      if (children.some(({ id }) => !knownItems.has(`${slot}/${id}`)))
+        throw new Error(nonemptyMessage);
     }
-    // Excluir subpastas recursivo
-    await deleteFolderRecursive(folderId);
+
+    for (const file of affectedFiles) {
+      if (fileById.get(file.id)?.folderId !== file.folderId)
+        throw new Error("O conteúdo da pasta mudou. Tente novamente.");
+      await moveStoredFileTo(file, parentId);
+      await updateDoc(doc(db, "vault_files", file.id), { folderId: parentId });
+    }
+    for (const { slot, driveId } of remoteFolders.values()) {
+      const children = await driveManager.listFolderChildren(slot, driveId);
+      if (children.length) throw new Error(nonemptyMessage);
+      await driveManager.trashFile(slot, driveId);
+    }
+    if (files.some((file) => affectedFolderIds.has(file.folderId)))
+      throw new Error("O conteúdo da pasta mudou. Tente novamente.");
+    await updateCatalogBatch(
+      db,
+      [...affectedFolderIds].map((id) => ({
+        collection: "vault_folders",
+        id,
+        removed: true,
+      })),
+    );
   } catch (error) {
     showToast(error.message, "error");
     return;
+  } finally {
+    folderDeletionInProgress = false;
   }
   if (navState.folderId === folderId) {
     dispatchNavigation("open", { folderId: parentId || ROOT_ID });
@@ -6119,24 +6304,18 @@ async function deleteFolder(folderId, name) {
   addHistory(`Pasta excluida: ${name}`);
 }
 
-function getDescendantFolderIds(folderId) {
+function getDescendantFolderIds(folderId, childrenOf = getFolderChildren) {
   const descendants = [];
-  const queue = [...getFolderChildren(folderId)];
-  const seen = new Set();
+  const queue = [...childrenOf(folderId)];
+  const seen = new Set([folderId]);
   for (let index = 0; index < queue.length; index += 1) {
     const child = queue[index];
     if (!child || seen.has(child.id)) continue;
     seen.add(child.id);
     descendants.push(child.id);
-    queue.push(...getFolderChildren(child.id));
+    queue.push(...childrenOf(child.id));
   }
   return descendants;
-}
-
-async function deleteFolderRecursive(folderId) {
-  const subs = getFolderChildren(folderId);
-  for (const sub of subs) await deleteFolderRecursive(sub.id);
-  await deleteDoc(doc(db, "vault_folders", folderId));
 }
 
 // ??? Lightbox ?????????????????????????????????????????????
@@ -7329,6 +7508,7 @@ async function handleFiles(fileList) {
   updateActivityCenter();
   pendingUploadAccountSlot = destination.accountSlot;
   let completedUploads = 0;
+  const batchFingerprints = new Map();
   await runLimitedQueue(
     uniqueFiles,
     async (file) => {
@@ -7347,6 +7527,7 @@ async function handleFiles(fileList) {
           accountSlot,
           driveParentId,
           destination.folderId,
+          { batchFingerprints },
         )
       )
         completedUploads++;
@@ -7471,13 +7652,14 @@ function formatDriveDestination(accountSlot, folderId = null) {
   return `${accountFullLabel(accountSlot)} / VAULT${path && path !== "Raiz" ? ` / ${path}` : ""}`;
 }
 
-async function getOrComputeUploadHash(file) {
+async function getOrComputeUploadHash(file, signal) {
   if (uploadHashes.has(file)) return uploadHashes.get(file);
   try {
-    const hash = await hashBrowserFile(file);
+    const hash = await hashBrowserFile(file, signal);
     uploadHashes.set(file, hash);
     return hash;
   } catch (e) {
+    if (signal?.aborted) throw e;
     console.warn("Nao foi possivel calcular hash", e);
     uploadHashes.set(file, "");
     return "";
@@ -7552,6 +7734,7 @@ async function uploadOneFile(
   accountSlot,
   driveParentId,
   targetFolderId = null,
+  { retryFingerprint = "", batchFingerprints } = {},
 ) {
   const uploadId = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const itemEl = document.createElement("div");
@@ -7576,6 +7759,8 @@ async function uploadOneFile(
   activeUploads.set(uploadId, uploadController);
   let xhr = null;
   let cancelled = false;
+  let fingerprint = retryFingerprint;
+  let releaseBytes;
   cancelBtn.onclick = () => {
     cancelled = true;
     uploadController.abort();
@@ -7589,20 +7774,47 @@ async function uploadOneFile(
   };
 
   try {
-    const analysisPromise = Promise.all([
-      getOrComputeUploadHash(file),
-      isPhotoFile(file)
-        ? getPhotoInsights(file).catch((error) => {
-            console.warn("Não foi possível analisar a foto", file.name, error);
-            return null;
-          })
-        : Promise.resolve(null),
-    ]);
-    const metadata = await driveManager.uploadFile(
-      accountSlot,
+    releaseBytes = await reserveTransferBytes(
+      file.size,
+      uploadController.signal,
+    );
+    const photoPromise = isPhotoFile(file)
+      ? getPhotoInsights(file).catch((error) => {
+          console.warn("Não foi possível analisar a foto", file.name, error);
+          return null;
+        })
+      : Promise.resolve(null);
+    const contentHash = await getOrComputeUploadHash(
       file,
-      driveParentId,
-      {
+      uploadController.signal,
+    );
+    if (cancelled) return false;
+    if (!fingerprint) {
+      const signature = JSON.stringify([
+        "upload",
+        accountSlot,
+        driveParentId,
+        file.name,
+        contentHash || crypto.randomUUID(),
+      ]);
+      const occurrence = batchFingerprints?.get(signature) || 0;
+      batchFingerprints?.set(signature, occurrence + 1);
+      fingerprint = JSON.stringify([signature, occurrence]);
+    }
+    const transfer = await reserveTransfer(db, fingerprint, () =>
+      driveManager.reserveFileId(accountSlot),
+    );
+    const existing = transfer.resumed
+      ? await driveManager.findUploadedFile(
+          accountSlot,
+          transfer.driveId,
+          file.size,
+        )
+      : null;
+    const metadata =
+      existing ||
+      (await driveManager.uploadFile(accountSlot, file, driveParentId, {
+        fileId: transfer.driveId,
         signal: uploadController.signal,
         onXhr: (nextXhr) => {
           xhr = nextXhr;
@@ -7618,11 +7830,12 @@ async function uploadOneFile(
           );
           updateActivityCenter();
         },
-      },
-    );
+      }));
     if (cancelled) return false;
     status.textContent = "Finalizando metadados...";
-    const [contentHash, photoAnalysis] = await analysisPromise;
+    cancelBtn.disabled = true;
+    itemEl.dataset.cancellable = "false";
+    const photoAnalysis = await photoPromise;
     const photoInsights = photoAnalysis || {
       capturedAt: "",
       dateSource: "",
@@ -7635,46 +7848,50 @@ async function uploadOneFile(
       : [];
     const imageMetadata = metadata.imageMediaMetadata || {};
     const videoMetadata = metadata.videoMediaMetadata || {};
-    const savedFile = await addDoc(collection(db, "vault_files"), {
-      name: file.name,
-      provider: "google-drive",
-      accountSlot,
-      driveFileId: metadata.id,
-      driveThumbnailLink: metadata.thumbnailLink || "",
-      driveWebViewLink: metadata.webViewLink || "",
-      driveWebContentLink: metadata.webContentLink || "",
-      url: "",
-      cloudPublicId: "",
-      contentHash,
-      size: Number(metadata.size || file.size || 0),
-      width: Number(imageMetadata.width || videoMetadata.width || 0) || null,
-      height: Number(imageMetadata.height || videoMetadata.height || 0) || null,
-      fileType: getFileType(file),
-      mimeType: file.type || metadata.mimeType || "",
-      folderId: targetFolderId,
-      favorite: false,
-      tags: initialTags,
-      description: "",
-      priority: "normal",
-      eventDate: photoInsights.capturedAt || "",
-      rating: 0,
-      pinned: null,
-      takenAt:
-        photoInsights.capturedAt ||
-        imageMetadata.time ||
-        (file.lastModified
-          ? new Date(file.lastModified).toISOString()
-          : serverTimestamp()),
-      photoDateSource: photoInsights.dateSource || "",
-      isScreenshot: photoInsights.isScreenshot,
-      suggestedAlbumKey: photoInsights.albumKey || "",
-      suggestedAlbumLabel: photoInsights.albumLabel || "",
-      photoMetadataStatus: isPhotoFile(file) ? "processed" : "",
-      dueDate: "",
-      customFields: {},
-      notes: [],
-      createdAt: serverTimestamp(),
-    });
+    const savedFile = doc(db, "vault_files", transfer.catalogId);
+    if (!fileById.has(savedFile.id))
+      await setDoc(savedFile, {
+        name: file.name,
+        provider: "google-drive",
+        accountSlot,
+        driveFileId: metadata.id,
+        driveThumbnailLink: metadata.thumbnailLink || "",
+        driveWebViewLink: metadata.webViewLink || "",
+        driveWebContentLink: metadata.webContentLink || "",
+        url: "",
+        cloudPublicId: "",
+        contentHash,
+        size: Number(metadata.size || file.size || 0),
+        width: Number(imageMetadata.width || videoMetadata.width || 0) || null,
+        height:
+          Number(imageMetadata.height || videoMetadata.height || 0) || null,
+        fileType: getFileType(file),
+        mimeType: file.type || metadata.mimeType || "",
+        folderId: targetFolderId,
+        favorite: false,
+        tags: initialTags,
+        description: "",
+        priority: "normal",
+        eventDate: photoInsights.capturedAt || "",
+        rating: 0,
+        pinned: null,
+        takenAt:
+          photoInsights.capturedAt ||
+          imageMetadata.time ||
+          (file.lastModified
+            ? new Date(file.lastModified).toISOString()
+            : serverTimestamp()),
+        photoDateSource: photoInsights.dateSource || "",
+        isScreenshot: photoInsights.isScreenshot,
+        suggestedAlbumKey: photoInsights.albumKey || "",
+        suggestedAlbumLabel: photoInsights.albumLabel || "",
+        photoMetadataStatus: isPhotoFile(file) ? "processed" : "",
+        dueDate: "",
+        customFields: {},
+        notes: [],
+        createdAt: serverTimestamp(),
+      });
+    await clearTransfer(db, transfer).catch(console.warn);
     if (metadata.thumbnailLink)
       driveThumbnailCache.set(savedFile.id, metadata.thumbnailLink);
     scheduleLocalIndex(
@@ -7713,10 +7930,14 @@ async function uploadOneFile(
     status.style.color = "var(--danger)";
     status.querySelector(".upload-retry").onclick = () => {
       itemEl.remove();
-      uploadOneFile(file, accountSlot, driveParentId, targetFolderId);
+      uploadOneFile(file, accountSlot, driveParentId, targetFolderId, {
+        retryFingerprint: fingerprint,
+        batchFingerprints,
+      });
     };
     return false;
   } finally {
+    releaseBytes?.();
     activeUploads.delete(uploadId);
     updateActivityCenter();
   }
@@ -8039,8 +8260,8 @@ $("clearActivities")?.addEventListener("click", () => {
 });
 $("btnCheckFiles").onclick = verifyFiles;
 $("bulkEditBtn").onclick = bulkEditSelected;
-$("btnEmptyTrash").onclick = emptyTrash;
-$("btnRestoreTrash").onclick = restoreTrash;
+$("btnEmptyTrash").onclick = () => applyTrashBatch(false);
+$("btnRestoreTrash").onclick = () => applyTrashBatch(true);
 $("exportJsonBtn").onclick = () => exportData("json");
 $("exportCsvBtn").onclick = () => exportData("csv");
 $("btnSlideshow").onclick = startSlideshow;
@@ -9213,10 +9434,13 @@ async function refreshSyncStatus() {
   const summary = await getSyncSummary();
   const el = $("syncStatus");
   if (currentSyncState !== "syncing" && currentSyncState !== "error") {
-    el.dataset.state = summary.pending ? "pending" : "local";
-    el.textContent = summary.pending
-      ? summary.pending + " alteração(ões) sem cópia no Drive"
-      : "Biblioteca local pronta";
+    el.dataset.state =
+      summary.invalidBatches || summary.pending ? "pending" : "local";
+    el.textContent = summary.invalidBatches
+      ? `Sincronização parcial · ${summary.invalidBatches} lote(s) inválido(s) no Drive`
+      : summary.pending
+        ? summary.pending + " alteração(ões) sem cópia no Drive"
+        : "Biblioteca local pronta";
   }
   const badge = $("syncSummaryBtn");
   const text = $("syncSummaryText");
@@ -9233,6 +9457,9 @@ async function refreshSyncStatus() {
   } else if (connected && currentSyncState === "syncing") {
     state = "syncing";
     label = "Sincronizando…";
+  } else if (summary.invalidBatches) {
+    state = "pending";
+    label = "Sincronização parcial";
   } else if (summary.pending) {
     state = "pending";
     label = `${summary.pending} pendente${summary.pending === 1 ? "" : "s"}`;
@@ -9259,9 +9486,11 @@ async function refreshHallSyncStatus() {
   try {
     const summary = await getSyncSummary(scope);
     if (activeAccountView === scope)
-      $("hallSyncStatus").textContent = summary.pending
-        ? `${summary.pending} pendente${summary.pending === 1 ? "" : "s"} neste escopo`
-        : "Sem alterações pendentes neste escopo";
+      $("hallSyncStatus").textContent = summary.invalidBatches
+        ? `Sincronização parcial · ${summary.invalidBatches} lote(s) inválido(s)`
+        : summary.pending
+          ? `${summary.pending} pendente${summary.pending === 1 ? "" : "s"} neste escopo`
+          : "Sem alterações pendentes neste escopo";
   } catch {
     /* Keep the last known count when local storage is unavailable. */
   }
@@ -9301,6 +9530,36 @@ $("syncNowBtn").onclick = async () => {
     $("syncNowBtn").disabled = false;
   }
 };
+$("compactIndexesBtn").onclick = async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const slot = await chooseAccountSlot("Conta para consolidar");
+    const confirmed = await openConfirmDialog({
+      title: "Consolidar histórico do Drive",
+      message: `Reunir os lotes de ${accountLabel(slot)} e enviar os lotes anteriores à lixeira após verificar o novo índice? Os arquivos da biblioteca serão preservados.`,
+      confirmText: "Consolidar",
+    });
+    if (!confirmed) return;
+    button.dataset.running = "true";
+    showToast("Consolidando histórico…");
+    const { archived } = await compactDriveIndexes(slot);
+    await syncAccount(slot);
+    showToast(
+      archived
+        ? `${archived} lote(s) antigo(s) enviado(s) à lixeira`
+        : "O histórico já está consolidado",
+      "success",
+    );
+  } catch (error) {
+    if (error.message !== "Operação cancelada")
+      showToast(error.message, "error");
+  } finally {
+    delete button.dataset.running;
+    button.disabled = false;
+  }
+};
+
 function getLegacyConfig() {
   let stored;
   try {
@@ -9453,48 +9712,92 @@ $("clearSearchFilters").onclick = () => {
   localStorage.setItem("vault_drive_account_view", "all");
   openLibraryView({ contentScope: "all", resetAdvancedFilters: true });
 };
-const mural = createMural({
-  getDb: openLocalStore,
-  getFiles: () => files,
-  getAccounts: () => driveManager?.getAccounts() || normalizeDriveAccounts([]),
-  getThumbnail: (file) => mediaThumbUrl(file, 600, 400),
-  hydrate: hydrateDriveThumbnails,
-  openFile: (file) => {
-    lightboxFiles = files.filter((f) => !f.deletedAt);
-    openLightbox(file);
-  },
-  askFields: openFieldsDialog,
-  confirm: openConfirmDialog,
-  toast: showToast,
-});
+let muralReady;
+
+function loadMural() {
+  muralReady ||= import("./modules/mural.js")
+    .then(({ createMural }) =>
+      createMural({
+        getDb: openLocalStore,
+        getFiles: () => files,
+        getAccounts: () =>
+          driveManager?.getAccounts() || normalizeDriveAccounts([]),
+        getThumbnail: (file) => mediaThumbUrl(file, 600, 400),
+        hydrate: hydrateDriveThumbnails,
+        openFile: (file) => {
+          lightboxFiles = files.filter((f) => !f.deletedAt);
+          openLightbox(file);
+        },
+        askFields: openFieldsDialog,
+        confirm: openConfirmDialog,
+        toast: showToast,
+      }),
+    )
+    .catch((error) => {
+      muralReady = null;
+      throw error;
+    });
+  return muralReady;
+}
 const libraryWallpaper = createLibraryWallpaper();
 libraryWallpaper.ready.catch((error) =>
   console.warn("Fundo da Biblioteca indisponível", error),
 );
-const wallpaperStudio = createWallpaperStudio({
-  getPhotos: () =>
-    files.filter(
-      (file) =>
-        file.fileType === "image" && !file.deletedAt && !file.privateVault,
-    ),
-  getThumbnail: (file) => mediaThumbUrl(file, 320, 240),
-  loadThumbnail: (file) =>
-    isGoogleDriveRecord(file)
-      ? loadDriveThumbnail(file)
-      : Promise.resolve(mediaThumbUrl(file, 320, 240)),
-  getBlob: fetchStoredBlob,
-  toast: showToast,
-  applyWallpaper: (blob) => libraryWallpaper.apply(blob),
-  clearWallpaper: () => libraryWallpaper.clear(),
-  hasWallpaper: () => libraryWallpaper.isActive(),
-  openLibrary: () => openLibraryView(),
-});
-function openWallpaperSection() {
+let wallpaperStudioReady;
+
+function loadWallpaperStudio() {
+  wallpaperStudioReady ||= import("./modules/wallpaper.js")
+    .then(({ createWallpaperStudio }) =>
+      createWallpaperStudio({
+        getPhotos: () =>
+          files.filter(
+            (file) =>
+              file.fileType === "image" &&
+              !file.deletedAt &&
+              !file.privateVault,
+          ),
+        getThumbnail: (file) => mediaThumbUrl(file, 320, 240),
+        loadThumbnail: (file) =>
+          isGoogleDriveRecord(file)
+            ? loadDriveThumbnail(file)
+            : Promise.resolve(mediaThumbUrl(file, 320, 240)),
+        getBlob: fetchStoredBlob,
+        toast: showToast,
+        applyWallpaper: (blob) => libraryWallpaper.apply(blob),
+        clearWallpaper: () => libraryWallpaper.clear(),
+        hasWallpaper: () => libraryWallpaper.isActive(),
+        openLibrary: () => openLibraryView(),
+      }),
+    )
+    .catch((error) => {
+      wallpaperStudioReady = null;
+      throw error;
+    });
+  return wallpaperStudioReady;
+}
+
+async function openWallpaperSection() {
+  if (!$("wallpaperStyles")) {
+    const sheet = document.createElement("link");
+    sheet.rel = "stylesheet";
+    sheet.href = "./styles/wallpaper.css";
+    sheet.id = "wallpaperStyles";
+    sheet.onerror = () => sheet.remove();
+    document.head.append(sheet);
+  }
   navState.section = "wallpaper";
   syncSectionUI();
   renderBreadcrumb();
   renderGrid();
-  wallpaperStudio.open();
+  try {
+    const studio = await loadWallpaperStudio();
+    if (navState.section === "wallpaper") studio.open();
+  } catch (error) {
+    showToast(
+      "Não foi possível carregar os wallpapers. " + error.message,
+      "error",
+    );
+  }
 }
 $("navWallpaper").onclick = openWallpaperSection;
 $("openWallpaperStudio").onclick = () => {
@@ -9506,7 +9809,12 @@ $("navMural").onclick = async () => {
   syncSectionUI();
   renderBreadcrumb();
   renderGrid();
-  await mural.open();
+  try {
+    const mural = await loadMural();
+    if (navState.section === "mural") await mural.open();
+  } catch (error) {
+    showToast("Não foi possível carregar o mural. " + error.message, "error");
+  }
 };
 privateVaultUI = installPrivateVault({
   getDb: openLocalStore,

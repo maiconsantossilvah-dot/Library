@@ -10,6 +10,7 @@
     "dev": "node scripts/build.mjs && node scripts/serve.mjs",
     "dev:source": "node scripts/serve.mjs --source",
     "vendor:icons": "node scripts/vendor-icons.mjs",
+    "vendor:hash": "node scripts/vendor-hash.mjs",
     "test": "node --test tests/*.test.mjs backend/test/*.test.mjs",
     "check": "node --check app.js && node --check modules/local-store.js && node --check modules/interface.js && npm run backend:check"
   },
@@ -17,6 +18,7 @@
     "lucide": "1.43.0"
   },
   "devDependencies": {
+    "@noble/hashes": "2.0.1",
     "axe-core": "4.13.0",
     "esbuild": "0.28.2",
     "fake-indexeddb": "6.2.5",

@@ -10,6 +10,11 @@ test("biblioteca completa: inicializar offline, navegar e pesquisar sem exceçõ
   });
   const w = dom.window,
     errors = [];
+  const waitFor = async (predicate) => {
+    for (let attempt = 0; attempt < 100 && !predicate(); attempt++)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(predicate(), errors.join("\n"));
+  };
   w.addEventListener("error", (e) => errors.push(e.message));
   Object.assign(globalThis, {
     window: w,
@@ -243,7 +248,11 @@ test("biblioteca completa: inicializar offline, navegar e pesquisar sem exceçõ
   managedColor.value = "#654321";
   managedColor.dispatchEvent(new w.Event("input", { bubbles: true }));
   document.getElementById("saveManagedTag").click();
-  await new Promise((r) => setTimeout(r, 80));
+  await waitFor(() =>
+    /Etiqueta atualizada/.test(
+      document.getElementById("tagManagerStatus").textContent,
+    ),
+  );
   const editedImage = (await store.allRecords(db)).find(
     (record) => record.id === "qa-image",
   ).data;
@@ -261,7 +270,11 @@ test("biblioteca completa: inicializar offline, navegar e pesquisar sem exceçõ
     true,
   );
   document.getElementById("confirmModalConfirm").click();
-  await new Promise((r) => setTimeout(r, 80));
+  await waitFor(() =>
+    /foi mesclada/.test(
+      document.getElementById("tagManagerStatus").textContent,
+    ),
+  );
   const mergedImage = (await store.allRecords(db)).find(
     (record) => record.id === "qa-image",
   ).data;
@@ -270,8 +283,16 @@ test("biblioteca completa: inicializar offline, navegar e pesquisar sem exceçõ
     [{ name: "Viagem", color: "#579dff" }],
   );
   document.getElementById("deleteManagedTag").click();
+  assert.equal(
+    document.getElementById("confirmModal").classList.contains("active"),
+    true,
+  );
   document.getElementById("confirmModalConfirm").click();
-  await new Promise((r) => setTimeout(r, 80));
+  await waitFor(() =>
+    /Etiqueta .* removida/.test(
+      document.getElementById("tagManagerStatus").textContent,
+    ),
+  );
   const untaggedImage = (await store.allRecords(db)).find(
     (record) => record.id === "qa-image",
   ).data;
@@ -498,11 +519,6 @@ test("biblioteca completa: inicializar offline, navegar e pesquisar sem exceçõ
   assert.equal(document.getElementById("lbSissyHighlightBtn"), null);
   document.getElementById("lightboxClose").click();
   document.getElementById("navHome").click();
-  const waitFor = async (predicate) => {
-    for (let attempt = 0; attempt < 100 && !predicate(); attempt++)
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.ok(predicate(), errors.join("\n"));
-  };
   await new Promise((resolve) => setTimeout(resolve, 180));
   assert.equal(
     document.querySelector("#dashboard img,#dashboard video,#dashboard iframe"),

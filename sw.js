@@ -1,6 +1,7 @@
 // These concrete defaults also run when GitHub Pages serves the repository root.
-// The optional build replaces only these two declarations with hashed assets.
-const CACHE_NAME = "vault-shell-source-v32";
+// The optional build replaces these asset declarations with hashed assets.
+const CACHE_NAME = "vault-shell-source-v34";
+const OPTIONAL_ASSETS = ["./assets/after-dark-hero.webp"];
 const SOURCE_ASSETS = [
   "./oauth-complete.html",
   "./oauth-complete.js",
@@ -16,7 +17,6 @@ const SOURCE_ASSETS = [
   "./styles/privacy-hall.css",
   "./styles/wallpaper.css",
   "./app.js",
-  "./assets/after-dark-hero.png",
   "./privacy-init.js",
   "./modules/privacy.js",
   "./modules/private-vault.js",
@@ -29,6 +29,8 @@ const SOURCE_ASSETS = [
   "./modules/board-model.js",
   "./modules/drive-credential-provider.js",
   "./modules/file-hash.js",
+  "./modules/file-hash-worker.js",
+  "./vendor/sha256.js",
   "./modules/folder-covers.js",
   "./modules/google-drive.js",
   "./modules/icons.js",
@@ -91,12 +93,10 @@ self.addEventListener("fetch", (event) => {
     );
     return;
   }
-  if (
-    !APP_SHELL.some(
-      (p) => new URL(p, self.registration.scope).href === url.href,
-    )
-  )
-    return;
+  const matches = (path) =>
+    new URL(path, self.registration.scope).href === url.href;
+  const optional = OPTIONAL_ASSETS.some(matches);
+  if (!optional && !APP_SHELL.some(matches)) return;
   // Source filenames are stable, unlike the optional build's hashed assets.
   // Prefer the network so an installed worker cannot pin old source code.
   if (CACHE_NAME.startsWith("vault-shell-source-")) {
@@ -116,8 +116,12 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   event.respondWith(
-    caches
-      .open(CACHE_NAME)
-      .then(async (cache) => (await cache.match(request)) || fetch(request)),
+    caches.open(CACHE_NAME).then(async (cache) => {
+      const cached = await cache.match(request);
+      if (cached) return cached;
+      const response = await fetch(request);
+      if (optional && response.ok) await cache.put(request, response.clone());
+      return response;
+    }),
   );
 });

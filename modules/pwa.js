@@ -20,6 +20,8 @@ export function registerPwa() {
           if (
             active ||
             savingBoard ||
+            document.getElementById("compactIndexesBtn")?.dataset.running ===
+              "true" ||
             document.body.dataset.migration === "running"
           ) {
             button.textContent = "Aguarde o salvamento terminar";

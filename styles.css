@@ -1,7 +1,23 @@
 @import url("./styles/legacy.css");
 @import url("./styles/privacy-hall.css");
-@import url("./styles/wallpaper.css");
 @import url("./styles/hall.css");
+
+.vault-reimagined[data-section="files"][data-library-wallpaper="true"]
+  .content {
+  background-image:
+    linear-gradient(rgba(246, 243, 235, 0.58), rgba(246, 243, 235, 0.58)),
+    var(--library-wallpaper);
+  background-size: cover;
+  background-position: center;
+  background-attachment: fixed;
+  min-height: calc(100vh - 110px);
+}
+.vault-reimagined[data-section="files"][data-theme="dark"][data-library-wallpaper="true"]
+  .content {
+  background-image:
+    linear-gradient(rgba(14, 22, 18, 0.68), rgba(14, 22, 18, 0.68)),
+    var(--library-wallpaper);
+}
 
 /*
  * VAULT — composição editorial final
@@ -5427,7 +5443,7 @@ body.vault-reimagined[data-theme="dark"][data-visual-theme="after-dark"] {
       rgba(28, 10, 27, 0.8) 35%,
       rgba(20, 7, 22, 0.07) 75%
     ),
-    url("./assets/after-dark-hero.png") center right / cover no-repeat;
+    url("./assets/after-dark-hero.webp") center right / cover no-repeat;
   box-shadow: 0 22px 46px rgba(6, 1, 9, 0.38);
 }
 
@@ -5558,7 +5574,7 @@ body.vault-reimagined[data-theme="dark"][data-visual-theme="after-dark"] {
         rgba(27, 10, 28, 0.8) 65%,
         rgba(27, 10, 28, 0.25)
       ),
-      url("./assets/after-dark-hero.png") center right / cover no-repeat;
+      url("./assets/after-dark-hero.webp") center right / cover no-repeat;
   }
 }
 

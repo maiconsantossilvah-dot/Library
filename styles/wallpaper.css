@@ -56,22 +56,6 @@
   background: var(--surface);
   color: var(--text);
 }
-.vault-reimagined[data-section="files"][data-library-wallpaper="true"]
-  .content {
-  background-image:
-    linear-gradient(rgba(246, 243, 235, 0.58), rgba(246, 243, 235, 0.58)),
-    var(--library-wallpaper);
-  background-size: cover;
-  background-position: center;
-  background-attachment: fixed;
-  min-height: calc(100vh - 110px);
-}
-.vault-reimagined[data-section="files"][data-theme="dark"][data-library-wallpaper="true"]
-  .content {
-  background-image:
-    linear-gradient(rgba(14, 22, 18, 0.68), rgba(14, 22, 18, 0.68)),
-    var(--library-wallpaper);
-}
 .wallpaper-applied-row {
   display: flex;
   align-items: center;

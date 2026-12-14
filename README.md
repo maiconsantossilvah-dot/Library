@@ -23,7 +23,7 @@ npm run build
 
 Opcionalmente, publique **o conteúdo de `dist/`** em vez da raiz. O build empacota os módulos, gera nomes de assets com hash e uma versão do service worker. Ambos os modos funcionam. Não há servidor de aplicação em produção; `serve.mjs` é apenas um servidor estático local. Nada é publicado automaticamente.
 
-Ao atualizar a dependência Lucide ou adicionar ícones em `modules/icons.js`, execute `npm run vendor:icons` e inclua as alterações em `vendor/` no commit. O arquivo é gerado da biblioteca oficial e sua licença é preservada em `vendor/lucide.LICENSE`.
+Ao atualizar a dependência Lucide ou adicionar ícones em `modules/icons.js`, execute `npm run vendor:icons` e inclua as alterações em `vendor/` no commit. O arquivo é gerado da biblioteca oficial e sua licença é preservada em `vendor/lucide.LICENSE`. Ao atualizar `@noble/hashes`, regenere o SHA-256 local com `npm run vendor:hash`.
 
 ## Navegação no computador
 
@@ -93,7 +93,7 @@ As URLs das miniaturas do Drive têm cache em IndexedDB por até 24 horas. O hal
 - Espere **Metadados sincronizados no Drive** antes de limpar dados ou trocar de dispositivo. Itens de contas desconectadas continuam pendentes.
 - **Exportar JSON** salva um backup completo dos metadados, murais, notas, conexões e exclusões. Não inclui os arquivos binários. CSV é uma listagem, não um backup completo.
 - Para recuperar em outro dispositivo, configure o **mesmo OAuth Client ID**, conecte as contas Google originais e aguarde a sincronização. Use os mesmos slots Ac1–Ac4 para facilitar a organização. As propriedades privadas dos índices pertencem ao aplicativo OAuth.
-- Não apague os arquivos `.vault-index-*.json` da pasta VAULT no Drive: eles compõem o histórico de metadados. A aplicação não os apaga nem compacta automaticamente.
+- Os arquivos `.vault-index-*.json` compõem o histórico de metadados. Para reduzir a quantidade de lotes, use **Ferramentas → Consolidar histórico do Drive**. O VAULT verifica os lotes consolidados, preserva os registros de exclusão e move os lotes antigos para a lixeira do Drive.
 - O navegador pode solicitar armazenamento persistente ao sincronizar, mas isso não impede uma limpeza manual dos dados.
 
 ## Aparência
@@ -104,7 +104,7 @@ Em **Ferramentas → Aparência e privacidade**, o tema **After Dark** ativa uma
 
 O Drive recebe lotes JSON imutáveis, identificados por `appProperties.vaultIndex=3`. Não existe um único arquivo de índice sobrescrito por dois dispositivos. Cada registro possui revisão; vence a revisão mais recente (relógio local + identificador). Exclusões usam tombstones. Murais, itens e conexões são registros independentes, reduzindo conflitos.
 
-Isso não é colaboração em tempo real nem um CRDT: edições concorrentes no **mesmo item** usam a regra da revisão mais recente. Mantenha o relógio dos dispositivos correto e evite editar o mesmo item simultaneamente. Uma falha de rede mantém alterações pendentes; reconecte ou use a sincronização manual. O histórico cresce com o uso; mantenha backups JSON externos.
+Isso não é colaboração em tempo real nem um CRDT: edições concorrentes no **mesmo item** usam a regra da revisão mais recente. Mantenha o relógio dos dispositivos correto e evite editar o mesmo item simultaneamente. Uma falha de rede mantém alterações pendentes; reconecte ou use a sincronização manual. O navegador usa a API de alterações do Drive para buscar lotes novos após a primeira leitura. A consolidação do histórico é manual. Mantenha backups JSON externos.
 
 ## Configurar Google Drive
 
@@ -173,7 +173,7 @@ tests/                    persistência, conflitos, mural e acessibilidade
 backend/                  Worker, migrations D1 e testes de autenticação
 ```
 
-O PWA busca HTML pela rede com fallback offline, preserva assets versionados e oferece **Atualizar aplicativo**. A atualização espera operações ativas terminarem. O shell offline não torna fotos, vídeos e integrações externas automaticamente disponíveis offline.
+O PWA busca HTML pela rede com fallback offline, preserva assets versionados e oferece **Atualizar aplicativo**. A atualização espera operações ativas terminarem. O shell offline não torna fotos, vídeos e integrações externas automaticamente disponíveis offline. A imagem do tema After Dark é carregada sob demanda e fica em cache depois que o service worker recebe o primeiro pedido.
 
 ## Validação e limites
 

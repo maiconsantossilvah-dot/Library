@@ -46,10 +46,13 @@ test("raiz publicada: todos os imports resolvem no navegador, sem npm ou build",
   const stylesheet = await fs.readFile("styles.css", "utf8");
   assert.match(stylesheet, /@import url\("\.\/styles\/legacy\.css"\)/);
   assert.ok(shell.includes("./styles/legacy.css"), "CSS legado cached offline");
-  assert.ok(
-    shell.includes("./assets/after-dark-hero.png"),
-    "imagem do tema cached offline",
-  );
+  const optional = vm.runInContext("OPTIONAL_ASSETS", context);
+  assert.match(stylesheet, /after-dark-hero\.webp/);
+  assert.ok(optional.includes("./assets/after-dark-hero.webp"));
+  assert.ok(!shell.includes("./assets/after-dark-hero.webp"));
+  assert.ok(!stylesheet.includes('@import url("./styles/wallpaper.css")'));
+  assert.ok(shell.includes("./styles/wallpaper.css"));
+  for (const asset of optional) await fs.access(asset);
   for (const asset of shell) await fs.access(asset);
 });
 
@@ -86,6 +89,16 @@ test("service worker da raiz: fonte atualizada pela rede e fallback offline", as
   handlers.fetch({ request, respondWith: (promise) => (result = promise) });
   assert.equal(await result, fresh);
   assert.deepEqual(stored, [request.url]);
+  const themedImage = {
+    method: "GET",
+    url: "https://vault.test/Library/assets/after-dark-hero.webp",
+  };
+  handlers.fetch({
+    request: themedImage,
+    respondWith: (promise) => (result = promise),
+  });
+  assert.equal(await result, fresh);
+  assert.deepEqual(stored, [request.url, themedImage.url]);
   offline = true;
   handlers.fetch({ request, respondWith: (promise) => (result = promise) });
   assert.equal(await result, cached);
