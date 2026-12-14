@@ -853,6 +853,44 @@ textarea:focus-visible {
   color: var(--text2);
   background: transparent;
 }
+.hall-pin-btn {
+  position: absolute;
+  top: 48px;
+  right: 11px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--vault-radius-md);
+  background: var(--surface);
+  color: var(--text2);
+  z-index: 2;
+}
+.hall-pin-btn:hover,
+.hall-pin-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--vault-primary-muted);
+  color: var(--accent);
+}
+.hall-pin-btn[aria-pressed="true"] .lucide {
+  fill: currentColor;
+}
+.list-view .file-media-frame {
+  align-self: stretch;
+  min-height: 68px;
+}
+.list-view .file-media-frame .file-thumb {
+  height: 100%;
+  aspect-ratio: auto;
+}
+.list-view .hall-pin-btn {
+  top: 8px;
+  right: auto;
+  left: 8px;
+}
 .file-type-badge,
 .file-account-badge {
   background: #14181ded;

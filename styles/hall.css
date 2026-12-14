@@ -253,23 +253,6 @@ html[data-concealed="true"] #dashboard::before {
 .file-rating {
   color: var(--accent);
 }
-.hall-pin-btn {
-  position: absolute;
-  top: 54px;
-  right: 10px;
-  min-height: 44px;
-  min-width: 44px;
-  border: 1px solid var(--border);
-  border-radius: 50%;
-  background: var(--surface);
-  color: var(--text);
-  cursor: pointer;
-  font-size: 24px;
-  z-index: 2;
-}
-.hall-pin-btn[aria-pressed="true"] {
-  color: var(--accent);
-}
 .file-account-badge {
   border-left: 4px solid var(--account-color, var(--accent));
 }

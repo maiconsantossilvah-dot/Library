@@ -3373,7 +3373,7 @@ function makeFileCard(file) {
       <span class="file-type-badge">${typeLabel}</span>
       <span class="account-badge file-account-badge" style="--account-color:${/^#[\da-f]{6}$/i.test(accountIdentities[recordAccountSlot(file)]?.color) ? accountIdentities[recordAccountSlot(file)].color : "var(--accent)"}">${esc(accountBadge(file))}</span>
       <button class="${favClass}" title="${favTitle}" aria-label="${favTitle}" aria-pressed="${!!file.favorite}">${icon("Star")}</button>
-      ${isMedia && !isTrash ? `<button type="button" class="hall-pin-btn" aria-label="Fixar ou editar destaque" aria-pressed="${!!pinFor(file, activeAccountView)}" title="Fixar no hall">⌖</button>` : ""}
+      ${isMedia && !isTrash ? `<button type="button" class="hall-pin-btn" aria-label="Fixar ou editar destaque" aria-pressed="${!!pinFor(file, activeAccountView)}" title="Fixar ou editar destaque">${icon("Pin")}</button>` : ""}
       <button type="button" class="select-checkbox" aria-label="Selecionar ${esc(file.name)}" aria-pressed="${selectedIds.has(file.id)}"><span class="chk">${icon(selectedIds.has(file.id) ? "Check" : "Square")}</span></button>
     </div>`;
 
