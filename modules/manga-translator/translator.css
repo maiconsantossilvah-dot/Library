@@ -1,0 +1,270 @@
+.manga-image {
+  position: relative;
+  width: max-content;
+}
+.mt-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.mt-layer .mt-region {
+  position: absolute;
+  pointer-events: auto;
+  min-height: 0;
+  min-width: 0;
+  border: 0;
+  border-radius: 3px;
+  cursor: pointer;
+  margin: 0;
+  padding: 0;
+  text-align: center;
+  font: 650 14px/1.06 var(--vault-font);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+}
+.mt-cover {
+  --paper: 255 255 255;
+  background: rgb(var(--paper) / var(--mt-alpha));
+  box-shadow: 0 0 0 2px rgb(var(--paper) / var(--mt-alpha));
+  color: #101214;
+}
+.mt-cover.mt-dark {
+  --paper: 20 22 24;
+  color: white;
+}
+.mt-touch {
+  background: color-mix(in srgb, var(--vault-brand) 14%, transparent);
+  outline: 2px dashed var(--vault-brand);
+}
+.mt-layer .mt-region:is(:hover, :focus-visible) {
+  outline: 2px solid var(--vault-accent);
+}
+#mangaTranslate {
+  position: relative;
+}
+#mangaTranslate.mt-busy::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  background: var(--vault-brand);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+#mangaTranslate[aria-expanded="true"] {
+  border-color: var(--vault-brand);
+}
+.manga-reader.mt-open {
+  --mt-width: min(352px, 36vw);
+  grid-template-columns: minmax(0, 1fr) var(--mt-width);
+}
+.mt-open .manga-toolbar {
+  grid-column: 1/-1;
+}
+.mt-open .manga-next {
+  right: calc(14px + var(--mt-width));
+}
+.mt-panel {
+  position: relative;
+  min-height: 0;
+  grid-column: 2;
+  grid-row: 2;
+  border-left: 1px solid var(--vault-border);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.mt-panel,
+#mtConfirm {
+  background: var(--vault-surface);
+  color: var(--vault-text);
+  padding: var(--vault-space-4);
+  font: 400 13px/1.5 var(--vault-font);
+}
+.mt-panel [hidden],
+.mt-panel[hidden] {
+  display: none;
+}
+.mt-panel header,
+.mt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mt-panel h2,
+#mtConfirm h2 {
+  font: 650 17px/1.3 var(--vault-font);
+  margin: 0;
+}
+.mt-panel h3 {
+  font-size: 14px;
+}
+.mt-panel button,
+#mtConfirm button,
+.mt-panel select,
+.mt-panel textarea {
+  background: var(--vault-elevated);
+  color: var(--vault-text);
+  border: 1px solid var(--vault-border);
+  border-radius: var(--vault-radius-md);
+  font: 500 12px var(--vault-font);
+  cursor: pointer;
+  min-height: 36px;
+  padding: 6px 9px;
+  max-width: 100%;
+}
+.mt-panel :is(select, textarea) {
+  width: 100%;
+}
+.mt-panel textarea {
+  resize: vertical;
+  cursor: text;
+}
+.mt-panel button:hover,
+#mtConfirm button:hover {
+  border-color: var(--vault-primary);
+}
+.mt-panel button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.mt-panel .mt-primary,
+#mtConfirm .mt-primary {
+  background: var(--vault-primary);
+  color: var(--vault-on-primary);
+  border-color: transparent;
+  font-weight: 650;
+}
+.mt-row {
+  margin-block: 8px;
+}
+.mt-row button {
+  flex: 1;
+}
+.mt-panel details,
+#mtDialogues {
+  margin-top: 16px;
+  border-top: 1px solid var(--vault-border);
+  padding-top: 12px;
+}
+.mt-panel summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+.mt-settings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 10px;
+  margin-top: 14px;
+}
+.mt-settings label,
+.mt-panel small,
+.mt-panel .mt-note {
+  color: var(--vault-secondary);
+  font-size: 12px;
+}
+.mt-settings input {
+  accent-color: var(--vault-primary);
+}
+.mt-settings input[type="range"] {
+  width: 100%;
+}
+.mt-settings .mt-auto {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mt-settings select {
+  display: block;
+  margin-top: 4px;
+  padding-inline: 5px;
+}
+.mt-panel .mt-note {
+  margin-top: 16px;
+}
+#mtStatus {
+  background: var(--vault-primary-muted);
+  border-radius: var(--vault-radius-md);
+  padding: 10px;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+#mtDialogues article {
+  padding: 12px;
+  background: var(--vault-bg);
+  border-radius: var(--vault-radius-lg);
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+#mtDialogues p,
+#mtConfirm p {
+  margin: 8px 0;
+}
+#mtDialogues .mt-value {
+  font-size: 15px;
+  font-weight: 550;
+}
+#mtDialogues button {
+  margin: 4px 6px 0 0;
+}
+#mtConfirm {
+  width: min(390px, 92vw);
+  margin: auto;
+  border: 1px solid var(--vault-border);
+  border-radius: var(--vault-radius-xl);
+}
+#mtConfirm::backdrop {
+  background: rgb(0 0 0 / 60%);
+}
+@media (max-width: 760px) {
+  .manga-reader.mt-open {
+    --mt-width: 0px;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) min(43dvh, 410px);
+  }
+  .mt-panel {
+    grid-column: 1;
+    grid-row: 3;
+    border: 0;
+    border-top: 1px solid var(--vault-border);
+    border-radius: 14px 14px 0 0;
+    padding-bottom: calc(14px + env(safe-area-inset-bottom));
+  }
+  .mt-open .manga-nav {
+    top: 36%;
+  }
+  .mt-panel button,
+  .mt-panel select {
+    min-height: 40px;
+  }
+  .mt-panel textarea {
+    font-size: 16px;
+  }
+  .manga-toolbar {
+    padding: 8px;
+    gap: 6px;
+  }
+  .manga-title-wrap {
+    max-width: 100%;
+  }
+  .manga-actions {
+    gap: 4px;
+  }
+  .manga-actions .manga-btn {
+    padding: 0 6px;
+  }
+}
+@media (max-height: 520px) and (max-width: 760px) {
+  .manga-title-wrap {
+    display: none;
+  }
+  .manga-toolbar {
+    max-height: 30dvh;
+    overflow: auto;
+  }
+}

@@ -240,7 +240,9 @@ test("biblioteca completa: inicializar offline, navegar e pesquisar sem exceçõ
   );
   document.getElementById("createTagBtn").click();
   document.getElementById("saveTags").click();
-  await new Promise((r) => setTimeout(r, 60));
+  await waitFor(() =>
+    document.querySelector("#fileGrid .tag-row")?.textContent.includes("Trabalho"),
+  );
   const savedImage = (await store.allRecords(db)).find(
     (record) => record.id === "qa-image",
   ).data;

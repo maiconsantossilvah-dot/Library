@@ -56,9 +56,22 @@ const staticFiles = [
 ];
 await Promise.all([
   fs.mkdir("dist/vendor", { recursive: true }),
+  fs.mkdir("dist/modules/manga-translator", { recursive: true }),
   fs.mkdir("dist/styles", { recursive: true }),
 ]);
 const copiedFiles = [
+  ...[
+    "worker",
+    "assets",
+    "catalog",
+    "ocr-engine",
+    "image-preprocessor",
+    "text-detector",
+    "translation-engine",
+  ].map((name) => {
+    const path = `modules/manga-translator/${name}.js`;
+    return [path, "dist/" + path];
+  }),
   ...staticFiles.map((file) => [file, `dist/${file}`]),
   ["modules/file-hash-worker.js", "dist/assets/file-hash-worker.js"],
   ["vendor/sha256.js", "dist/vendor/sha256.js"],

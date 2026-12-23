@@ -142,15 +142,17 @@ test("app: escopo persistido isola hall, busca, capas e pastas; inclusão vincul
   document.body.dispatchEvent(
     new w.KeyboardEvent("keydown", { key: "5", bubbles: true }),
   );
-  await tick();
+  // The catalog notification can finish after the IndexedDB write, especially
+  // when several JSDOM suites run in parallel. Wait for the actual UI state.
+  const ratingSelected = () =>
+    document.querySelector('[data-rating="5"]')?.getAttribute("aria-pressed");
+  for (let attempt = 0; attempt < 100 && ratingSelected() !== "true"; attempt++)
+    await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(
     (await store.allRecords(db)).find((r) => r.id === "a").data.rating,
     5,
   );
-  assert.equal(
-    document.querySelector('[data-rating="5"]').getAttribute("aria-pressed"),
-    "true",
-  );
+  assert.equal(ratingSelected(), "true");
   document.querySelector('[data-rating="0"]').click();
   await tick();
   assert.equal(

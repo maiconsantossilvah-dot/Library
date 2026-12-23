@@ -12,6 +12,7 @@
     "vendor:icons": "node scripts/vendor-icons.mjs",
     "vendor:hash": "node scripts/vendor-hash.mjs",
     "test": "node --test tests/*.test.mjs backend/test/*.test.mjs",
+    "test:manga": "node tests/manga-browser.mjs",
     "check": "node --check app.js && node --check modules/local-store.js && node --check modules/interface.js && npm run backend:check"
   },
   "dependencies": {
@@ -23,6 +24,7 @@
     "esbuild": "0.28.2",
     "fake-indexeddb": "6.2.5",
     "jsdom": "30.0.1",
+    "playwright-core": "1.57.0",
     "prettier": "3.9.6"
   }
 }

@@ -1,6 +1,6 @@
 // These concrete defaults also run when GitHub Pages serves the repository root.
 // The optional build replaces these asset declarations with hashed assets.
-const CACHE_NAME = "vault-shell-source-v36";
+const CACHE_NAME = "vault-shell-source-v37";
 const OPTIONAL_ASSETS = ["./assets/after-dark-hero.webp"];
 const SOURCE_ASSETS = [
   "./oauth-complete.html",
@@ -43,6 +43,20 @@ const SOURCE_ASSETS = [
   "./modules/local-store.js",
   "./modules/local-text-search.js",
   "./modules/manga-preloader.js",
+  "./modules/manga-translator/assets.js",
+  "./modules/manga-translator/catalog.js",
+  "./modules/manga-translator/worker.js",
+  "./modules/manga-translator/ocr-engine.js",
+  "./modules/manga-translator/image-preprocessor.js",
+  "./modules/manga-translator/text-detector.js",
+  "./modules/manga-translator/translation-engine.js",
+  "./modules/manga-translator/translation-cache.js",
+  "./modules/manga-translator/translation-queue.js",
+  "./modules/manga-translator/engine-client.js",
+  "./modules/manga-translator/overlay-renderer.js",
+  "./modules/manga-translator/translator-ui.js",
+  "./modules/manga-translator/index.js",
+  "./modules/manga-translator/translator.css",
   "./modules/mural.js",
   "./modules/wallpaper.js",
   "./modules/page-order.js",

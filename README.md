@@ -85,6 +85,15 @@ As URLs das miniaturas do Drive têm cache em IndexedDB por até 24 horas. O hal
 - Em **Ferramentas → Central de etiquetas**, pesquise e ordene o catálogo completo, altere nome e cor em arquivos e pastas, mescle etiquetas duplicadas ou remova uma etiqueta de todo o acervo. Mesclar e excluir sempre pedem confirmação.
 - Etiquetas antigas em formato de texto continuam funcionando e recebem uma cor automaticamente; ao serem salvas novamente, nome e cor passam a fazer parte dos metadados sincronizados.
 
+## Traduzir mangás
+
+1. Abra o menu de uma imagem e escolha **Ler pasta**. Na barra do leitor, selecione **Traduzir mangá** ao lado do zoom.
+2. Escolha a origem e mantenha **Português (Brasil)** como destino. Use **Traduzir página** ou **Capítulo inteiro**. Confira o tamanho indicado antes de autorizar o primeiro download de modelos públicos, cerca de 149 a 269 MB conforme a origem.
+3. Escolha **Sobreposta**, **Ao tocar** ou **Painel de falas**. Toque numa fala para copiar ou corrigir. **Ver original** esconde a tradução.
+4. Para continuar automaticamente, ative **Traduzir ao navegar**. O leitor antecipa duas páginas por padrão. É possível pausar, retomar e limpar traduções e correções no painel.
+
+O reconhecimento e a tradução são locais e gratuitos. As imagens originais do Drive permanecem intactas. As traduções ficam no navegador. A detecção automática é experimental. Para japonês, chinês e coreano, a passagem pelo inglês pode alterar o sentido. Consulte [modelos, licenças, requisitos, consumo de memória e testes](docs/manga-translator.md).
+
 ## Proteção dos metadados
 
 - **Salvo neste navegador** não significa backup. Limpar os dados do site ou perder o dispositivo antes de sincronizar pode apagar alterações.

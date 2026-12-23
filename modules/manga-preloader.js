@@ -59,10 +59,10 @@ export function createMangaPreloader(pages, loadPage, startIndex = 0, concurrenc
     }
   }
 
-  function request(index) {
+  function request(index, prioritize = true) {
     const entry = entries[index];
     if (!entry || disposed) return Promise.reject(new Error("Leitor fechado"));
-    focus = index;
+    if (prioritize) focus = index;
     if (entry.state === "ready") return Promise.resolve(entry.result);
     if (entry.state === "failed") {
       entry.state = "queued";
@@ -86,6 +86,7 @@ export function createMangaPreloader(pages, loadPage, startIndex = 0, concurrenc
     disposed = true;
     entries.forEach((entry) => {
       if (entry.state === "ready") entry.result.release?.();
+      else entry.reject(new Error("Leitor fechado"));
     });
   }
 

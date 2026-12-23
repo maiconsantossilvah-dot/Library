@@ -2286,6 +2286,11 @@
           >
             <span data-icon="ZoomIn"></span>
           </button>
+          <button class="manga-btn" id="mangaTranslate" type="button"
+            title="Traduzir mangá" aria-label="Traduzir mangá"
+            aria-controls="translatorPanel" aria-expanded="false">
+            <span data-icon="Languages"></span>
+          </button>
           <button class="manga-btn" id="mangaClose" type="button">
             Fechar
           </button>
@@ -2309,6 +2314,87 @@
         <span data-icon="ChevronLeft"></span>
       </button>
       <div class="manga-stage horizontal" id="mangaStage"></div>
+      <aside id="translatorPanel" class="mt-panel" aria-label="Tradução de mangá" hidden>
+        <header>
+          <h2>Tradução local</h2>
+          <button type="button" id="mtClose" aria-label="Fechar tradução"><span data-icon="X"></span></button>
+        </header>
+        <p id="mtStatus" role="status">Escolha o idioma da página.</p>
+        <div class="mt-row">
+          <button type="button" id="mtPage" class="mt-primary">Traduzir página</button>
+          <button type="button" id="mtChapter">Capítulo inteiro</button>
+        </div>
+        <div class="mt-row">
+          <button type="button" id="mtToggle">Ver original</button>
+          <button type="button" id="mtPause" disabled>Pausar</button>
+        </div>
+        <section id="mtDialogues" aria-label="Falas da página" hidden></section>
+        <details id="mtSettings" open>
+          <summary>Configurações</summary>
+          <div class="mt-settings">
+            <label>Origem
+              <select id="mtSource">
+                <option value="en">Inglês</option>
+                <option value="ja">Japonês</option>
+                <option value="zh-Hans">Chinês simplificado</option>
+                <option value="zh-Hant">Chinês tradicional</option>
+                <option value="ko">Coreano</option>
+                <option value="auto">Detectar (experimental)</option>
+              </select>
+            </label>
+            <label>Destino
+              <select id="mtTarget">
+                <option value="pt-BR">Português (Brasil)</option>
+                <option value="en">Inglês</option>
+                <option value="es">Espanhol</option>
+              </select>
+            </label>
+            <label>Exibição
+              <select id="mtMode">
+                <option value="overlay">Sobreposta</option>
+                <option value="touch">Ao tocar</option>
+                <option value="side">Painel de falas</option>
+              </select>
+            </label>
+            <label>Qualidade
+              <select id="mtQuality">
+                <option value="fast">Econômica</option>
+                <option value="balanced">Equilibrada</option>
+                <option value="fine">Alta</option>
+              </select>
+            </label>
+            <label class="mt-auto"><input type="checkbox" id="mtAuto" /> Traduzir ao navegar</label>
+            <label>Antecipar páginas
+              <select id="mtAhead">
+                <option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option>
+              </select>
+            </label>
+            <label>Fonte <output id="mtFontLabel" for="mtFont"></output>
+              <input type="range" min="70" max="135" step="5" id="mtFont" />
+            </label>
+            <label>Opacidade <output id="mtOpacityLabel" for="mtOpacity"></output>
+              <input type="range" min="40" max="100" step="5" id="mtOpacity" />
+            </label>
+          </div>
+        </details>
+        <details>
+          <summary>Limpar traduções e correções</summary>
+          <div class="mt-row">
+            <button type="button" data-clear="page">Página</button>
+            <button type="button" data-clear="chapter">Capítulo</button>
+            <button type="button" data-clear="all">Todas</button>
+          </div>
+        </details>
+        <p class="mt-note">Imagens e falas ficam no dispositivo. A primeira tradução requer o download de modelos públicos.</p>
+      </aside>
+      <dialog id="mtConfirm" aria-labelledby="mtQuestion">
+        <h2 id="mtQuestion"></h2>
+        <p id="mtInfo"></p>
+        <form method="dialog" class="mt-row">
+          <button value="no" autofocus>Cancelar</button>
+          <button class="mt-primary" value="yes" id="mtAccept">Baixar</button>
+        </form>
+      </dialog>
       <button
         class="manga-nav manga-next"
         id="mangaNext"

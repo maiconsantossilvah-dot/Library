@@ -3,6 +3,7 @@
 @import url("./styles/hall.css") layer(components);
 @import url("./styles/tokens.css");
 @import url("./styles/interface.css");
+@import url("./modules/manga-translator/translator.css");
 
 @layer components {
 

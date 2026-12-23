@@ -58,6 +58,8 @@ import { createByteLimiter, runLimitedQueue } from "./modules/async-queue.js";
 import { hashBrowserFile } from "./modules/file-hash.js";
 import { comparePageFiles } from "./modules/page-order.js";
 import { createMangaPreloader } from "./modules/manga-preloader.js";
+import { createMangaTranslator } from "./modules/manga-translator/index.js";
+import { clearPages as clearMangaTranslations } from "./modules/manga-translator/translation-cache.js";
 import { buildFolderCoverIndex } from "./modules/folder-covers.js";
 import {
   createLocalTextSearch,
@@ -276,6 +278,7 @@ let mangaState = {
 };
 let disposeMangaImages = () => {};
 let mangaPreloader = null;
+let mangaTranslator = null;
 let visibleLimit = 60;
 const PAGE_SIZE = 60;
 
@@ -6889,7 +6892,13 @@ document.onkeydown = (e) => {
   )
     return;
   if (mangaReader.classList.contains("active")) {
+    if (
+      e.target.closest("#mtConfirm") ||
+      (e.key === " " && e.target.closest("button"))
+    )
+      return;
     if (e.key === "Escape") {
+      if (mangaTranslator?.closePanel()) return;
       closeMangaReader();
       return;
     }
@@ -6988,6 +6997,8 @@ function openMangaReader(startFile = null) {
     return;
   }
 
+  mangaTranslator?.dispose();
+  mangaTranslator = null;
   disposeMangaImages();
   mangaPreloader?.dispose();
 
@@ -7007,6 +7018,22 @@ function openMangaReader(startFile = null) {
   mangaTitle.textContent = getFolderPathLabel(folderId) || "Raiz";
   mangaReader.classList.add("active");
   $("viewManga")?.classList.add("active");
+  mangaTranslator = createMangaTranslator({
+    pages,
+    preloader: mangaPreloader,
+    accountFor: (file) => {
+      const slot = recordAccountSlot(file);
+      const account = isDriveAccountSlot(slot) && driveManager?.getAccount(slot);
+      return JSON.stringify([
+        slot,
+        account?.persistentId ||
+          account?.email?.toLowerCase() ||
+          account?.rootFolderId ||
+          "local",
+      ]);
+    },
+    resize: resizeMangaImages,
+  });
   renderMangaReader();
 }
 
@@ -7041,7 +7068,7 @@ function renderMangaReader() {
       .map(
         (page, index) => `
       <figure class="manga-page-stack" data-index="${index}">
-        <img data-page-index="${index}" alt="${esc(page.name)}" decoding="async" />
+        <div class="manga-image"><img data-page-index="${index}" alt="${esc(page.name)}" decoding="async" /></div>
         <span class="manga-page-status" role="status">Carregando...</span>
         <figcaption>${index + 1}. ${esc(page.name)}</figcaption>
       </figure>
@@ -7060,7 +7087,7 @@ function renderMangaReader() {
     const page = mangaState.pages[mangaState.index];
     mangaStage.innerHTML = `
       <figure class="manga-page-single">
-        <img data-page-index="${mangaState.index}" alt="${esc(page.name)}" decoding="async" />
+        <div class="manga-image"><img data-page-index="${mangaState.index}" alt="${esc(page.name)}" decoding="async" /></div>
         <span class="manga-page-status" role="status">Carregando...</span>
         <figcaption>${esc(page.name)}</figcaption>
       </figure>`;
@@ -7072,6 +7099,7 @@ function renderMangaReader() {
   mangaStage.scrollTop = 0;
   mangaStage.scrollLeft = 0;
   updateMangaCounter();
+  mangaTranslator?.navigate(mangaState.index, true);
 }
 
 function sizeMangaImage(image, width, height) {
@@ -7125,11 +7153,13 @@ $("mangaFit").onchange = (event) => {
 $("mangaZoomReset").onclick = () => setMangaZoom(1);
 
 async function preloadMangaPage(page) {
+  let blob;
   let url = "";
   let release = () => {};
   try {
     if (isGoogleDriveRecord(page)) {
-      url = URL.createObjectURL(await fetchStoredBlob(page));
+      blob = await fetchStoredBlob(page);
+      url = URL.createObjectURL(blob);
       release = () => URL.revokeObjectURL(url);
     } else {
       url =
@@ -7139,14 +7169,20 @@ async function preloadMangaPage(page) {
           : "");
     }
     if (!url) throw new Error("Imagem sem endereco de origem");
+    const preview = new Image();
     await new Promise((resolve, reject) => {
-      const preview = new Image();
       preview.onload = resolve;
       preview.onerror = () =>
         reject(new Error("Nao foi possivel carregar a imagem"));
       preview.src = url;
     });
-    return { url, release };
+    return {
+      url,
+      blob,
+      release,
+      width: preview.naturalWidth,
+      height: preview.naturalHeight,
+    };
   } catch (error) {
     release();
     throw error;
@@ -7161,7 +7197,7 @@ function loadMangaImages() {
     if (disposed || image.dataset.loading) return;
     image.dataset.loading = "true";
     const index = Number(image.dataset.pageIndex);
-    const status = image.parentElement.querySelector(".manga-page-status");
+    const status = image.closest("figure").querySelector(".manga-page-status");
     status.textContent = "Carregando...";
     image.onload = () => {
       if (disposed) return;
@@ -7267,17 +7303,20 @@ function updateMangaIndexFromScroll() {
   if (mangaState.mode !== "vertical") return;
   const pages = [...mangaStage.querySelectorAll(".manga-page-stack")];
   let closestIndex = mangaState.index;
-  let closestDistance = Number.POSITIVE_INFINITY;
+  const stage = mangaStage.getBoundingClientRect();
+  let mostVisible = 0;
   pages.forEach((page) => {
-    const distance = Math.abs(
-      page.getBoundingClientRect().top - mangaStage.getBoundingClientRect().top,
-    );
-    if (distance < closestDistance) {
-      closestDistance = distance;
+    const rect = page.getBoundingClientRect();
+    const visible =
+      Math.min(rect.bottom, stage.bottom) - Math.max(rect.top, stage.top);
+    if (visible > mostVisible) {
+      mostVisible = visible;
       closestIndex = Number(page.dataset.index || 0);
     }
   });
+  if (closestIndex === mangaState.index) return;
   mangaState.index = closestIndex;
+  mangaTranslator?.navigate(closestIndex);
   updateMangaCounter();
 }
 
@@ -7309,6 +7348,8 @@ function closeMangaReader() {
       void updateCatalogBatch(db, changes).catch(() => {});
     }
   }
+  mangaTranslator?.dispose();
+  mangaTranslator = null;
   disposeMangaImages();
   mangaPreloader?.dispose();
   mangaPreloader = null;
@@ -9060,6 +9101,11 @@ async function scrubPrivateTraces(rows) {
     rows.filter((row) => row.collection === "vault_files").map((row) => row.id),
   );
   ids.forEach((id) => localTextSearch.block(id));
+  if (ids.size) {
+    mangaTranslator?.dispose();
+    mangaTranslator = null;
+    await clearMangaTranslations(null, ids);
+  }
   await Promise.all([...ids].map((id) => localTextSearch.remove(id)));
   await removeThumbnails([...ids]).catch(() => {});
   recentlyViewed = recentlyViewed.filter((entry) => !ids.has(entry.id));
