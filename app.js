@@ -37,6 +37,7 @@ import {
 } from "./modules/thumbnail-cache.js";
 import {
   SCHEMA_VERSION,
+  getFileType,
   normalizeFile,
   normalizeFolder,
   normalizeSettings,
@@ -223,8 +224,6 @@ const uploadHashes = new WeakMap();
 const localTextSearch = createLocalTextSearch();
 let searchIndexQueue = Promise.resolve();
 const photoMetadataCache = new WeakMap();
-const PHOTO_EXTENSION_PATTERN =
-  /\.(?:arw|avif|bmp|cr2|cr3|dng|gif|heic|heif|iiq|jpe?g|jfif|jp2|jxl|nef|orf|pef|png|psd|qoi|raf|raw|rw2|svg|tga|tif?f|webp)$/i;
 
 let cloudName = "";
 let uploadPreset = "";
@@ -3090,15 +3089,8 @@ function albumForPhoto(capturedAt, isScreenshot) {
   };
 }
 
-function isPhotoFile(file) {
-  return (
-    (file.type || "").startsWith("image/") ||
-    PHOTO_EXTENSION_PATTERN.test(file.name || "")
-  );
-}
-
 async function getPhotoInsights(file, options = {}) {
-  if (!isPhotoFile(file))
+  if (getFileType(file) !== "image")
     return {
       capturedAt: "",
       dateSource: "",
@@ -3389,14 +3381,15 @@ function makeFileCard(file) {
           ${
             isTrash
               ? `<button class="file-action-btn restore-btn" title="Restaurar">Restaurar</button>
-               <button class="file-action-btn action-menu-btn" title="Mais opcoes" aria-label="Mais opcoes" aria-expanded="false" type="button">${icon("MoreHorizontal")}</button>
+               <button class="file-action-btn action-menu-btn" title="Mais opções" aria-label="Mais opções" aria-expanded="false" type="button">${icon("MoreHorizontal")}</button>
                <div class="file-action-menu" role="menu">
                  <button class="file-menu-item permanent-delete" type="button" role="menuitem">Excluir definitivo</button>
                </div>`
-              : `<button class="file-action-btn action-menu-btn" title="Mais opcoes" aria-label="Mais opcoes" aria-expanded="false" type="button">${icon("MoreHorizontal")}</button>
+              : `<button class="file-action-btn download-btn" title="Baixar arquivo" aria-label="Baixar ${esc(file.name)}" type="button">${icon("Download")}</button>
+               <button class="file-action-btn action-menu-btn" title="Mais opções" aria-label="Mais opções" aria-expanded="false" type="button">${icon("MoreHorizontal")}</button>
                <div class="file-action-menu" role="menu">
                  <button class="file-menu-item move-btn" type="button" role="menuitem">Mover para pasta</button>
-                 <button class="file-menu-item description-btn" type="button" role="menuitem">Descricao</button>
+                 <button class="file-menu-item description-btn" type="button" role="menuitem">Descrição</button>
                  <button class="file-menu-item rename-btn" type="button" role="menuitem">Renomear</button>
                  <button class="file-menu-item info-btn" type="button" role="menuitem">Info completa</button>
                  <button class="file-menu-item tags-btn" type="button" role="menuitem">Etiquetas</button>
@@ -3437,9 +3430,13 @@ function makeFileCard(file) {
       actionMenu.classList.add("active");
       card.classList.add("menu-open");
       actionMenuBtn.setAttribute("aria-expanded", "true");
+      actionMenu.scrollTop = 0;
+      positionActionMenu(actionMenu);
     }
   });
-  actionMenu?.addEventListener("click", (e) => e.stopPropagation());
+  card
+    .querySelector(".file-actions")
+    .addEventListener("click", (e) => e.stopPropagation());
 
   const bindAction = (selector, handler) => {
     card.querySelector(selector)?.addEventListener("click", (e) => {
@@ -3450,6 +3447,9 @@ function makeFileCard(file) {
   };
   bindAction(".hall-pin-btn", () =>
     hallUI.editPin(file).catch((error) => showToast(error.message, "error")),
+  );
+  bindAction(".download-btn", () =>
+    unavailableAccount ? openAccountsModal() : downloadStoredFile(file),
   );
   bindAction(".move-account-btn", () => copyFileToAnotherAccount(file, true));
   bindAction(".file-delete", () => deleteFile(file));
@@ -3588,6 +3588,27 @@ function makeFileCard(file) {
   }
   return card;
 }
+
+function positionActionMenu(menu) {
+  const bounds = $("content").getBoundingClientRect();
+  const anchor = menu.parentElement.getBoundingClientRect();
+  // Leave room for the gap beside the button and the edge of the scroll area.
+  const margin = 8;
+  const clearance = 7 + margin;
+  const above = anchor.top - Math.max(0, bounds.top) - clearance;
+  const below =
+    Math.min(window.innerHeight, bounds.bottom) - anchor.bottom - clearance;
+  const openAbove = above > below && below < menu.scrollHeight + 2;
+  menu.classList.toggle("opens-above", openAbove);
+  menu.style.setProperty("--menu-space", `${Math.max(0, openAbove ? above : below)}px`);
+  const left = Math.max(0, bounds.left) + margin;
+  menu.style.right = `${Math.min(0, anchor.right - menu.offsetWidth - left)}px`;
+}
+
+window.addEventListener("resize", () => {
+  const menu = fileGrid.querySelector(".file-action-menu.active");
+  if (menu) positionActionMenu(menu);
+});
 
 function closeActionMenus() {
   document.querySelectorAll(".file-action-menu.active").forEach((menu) => {
@@ -3850,12 +3871,8 @@ async function storedObjectUrl(file) {
   return url;
 }
 
-async function downloadStoredFile(file) {
+async function downloadStoredFile(file, { bulk = false } = {}) {
   try {
-    if (!isGoogleDriveRecord(file)) {
-      window.open(file.url, "_blank", "noopener");
-      return;
-    }
     showToast(`Preparando ${file.name}...`);
     const url = URL.createObjectURL(await fetchStoredBlob(file));
     const anchor = document.createElement("a");
@@ -3865,8 +3882,22 @@ async function downloadStoredFile(file) {
     anchor.click();
     anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    return true;
   } catch (error) {
-    showToast(error.message, "error");
+    if (
+      !bulk &&
+      !isGoogleDriveRecord(file) &&
+      error instanceof TypeError &&
+      /^https?:\/\//i.test(file.url)
+    ) {
+      const open = await openConfirmDialog({
+        title: "Download direto indisponível",
+        message: "O navegador não conseguiu baixar o arquivo. Abrir o link original em outra aba para salvar manualmente?",
+        confirmText: "Abrir original",
+      });
+      if (open) window.open(file.url, "_blank", "noopener,noreferrer");
+    } else showToast(error.message, "error");
+    return false;
   }
 }
 
@@ -3880,6 +3911,7 @@ function docIcon(name) {
   return (
     {
       pdf: "PDF",
+      psd: "PSD",
       doc: "DOC",
       docx: "DOC",
       txt: "TXT",
@@ -4374,8 +4406,14 @@ $("bulkDownloadBtn").onclick = async () => {
       !f.deletedAt &&
       (f.url || isGoogleDriveRecord(f)),
   );
-  for (const file of selected) await downloadStoredFile(file);
-  showToast(`${selected.length} download(s) preparado(s)`, "success");
+  let prepared = 0;
+  for (const file of selected) {
+    if (await downloadStoredFile(file, { bulk: true })) prepared++;
+  }
+  if (prepared === selected.length)
+    showToast(`${prepared} download(s) preparado(s)`, "success");
+  else
+    showToast(`Downloads preparados: ${prepared} de ${selected.length}`, "error");
 };
 
 $("bulkDeleteBtn").onclick = async () => {
@@ -7765,7 +7803,8 @@ async function uploadOneFile(
       file.size,
       uploadController.signal,
     );
-    const photoPromise = isPhotoFile(file)
+    const fileType = getFileType(file);
+    const photoPromise = fileType === "image"
       ? getPhotoInsights(file).catch((error) => {
           console.warn("Não foi possível analisar a foto", file.name, error);
           return null;
@@ -7852,7 +7891,7 @@ async function uploadOneFile(
         width: Number(imageMetadata.width || videoMetadata.width || 0) || null,
         height:
           Number(imageMetadata.height || videoMetadata.height || 0) || null,
-        fileType: getFileType(file),
+        fileType,
         mimeType: file.type || metadata.mimeType || "",
         folderId: targetFolderId,
         favorite: false,
@@ -7872,7 +7911,7 @@ async function uploadOneFile(
         isScreenshot: photoInsights.isScreenshot,
         suggestedAlbumKey: photoInsights.albumKey || "",
         suggestedAlbumLabel: photoInsights.albumLabel || "",
-        photoMetadataStatus: isPhotoFile(file) ? "processed" : "",
+        photoMetadataStatus: fileType === "image" ? "processed" : "",
         dueDate: "",
         customFields: {},
         notes: [],
@@ -7890,7 +7929,7 @@ async function uploadOneFile(
         driveFileId: metadata.id,
         contentHash,
         size: file.size,
-        fileType: getFileType(file),
+        fileType,
         mimeType: file.type,
       },
       file,
@@ -7928,12 +7967,6 @@ async function uploadOneFile(
     activeUploads.delete(uploadId);
     updateActivityCenter();
   }
-}
-
-function getFileType(file) {
-  if (isPhotoFile(file)) return "image";
-  if (file.type.startsWith("video/")) return "video";
-  return "document";
 }
 
 // ??? Drag & drop ??????????????????????????????????????????

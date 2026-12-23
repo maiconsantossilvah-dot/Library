@@ -6,6 +6,7 @@ import { IDBFactory } from "fake-indexeddb";
 import {
   changePin,
   chooseUploadAccount,
+  getFileType,
   hallItems,
   migrateBackup,
   normalizeFile,
@@ -30,6 +31,23 @@ const photo = (id, accountSlot, extra = {}) =>
     ...extra,
   });
 const now = new Date(2026, 10, 25, 12);
+
+test("PSD é documento no upload, no acervo antigo e na restauração", () => {
+  for (const type of ["", "image/png", "image/vnd.adobe.photoshop"]) {
+    assert.equal(getFileType({ name: "capa.PsD", type }), "document");
+  }
+  assert.equal(getFileType({ name: "capa.psd.png", type: "" }), "image");
+  assert.equal(getFileType({ name: "clipe.mp4", type: "video/mp4" }), "video");
+  const old = { id: "psd", name: "arte.psd", fileType: "image" };
+  assert.equal(normalizeFile(old).fileType, "document");
+  assert.equal(
+    normalizeFile({ ...old, name: "arte", mimeType: "image/vnd.adobe.photoshop" })
+      .fileType,
+    "document",
+  );
+  assert.equal(migrateBackup({ files: [old] }).records[0].data.fileType, "document");
+  assert.equal(old.fileType, "image");
+});
 
 test("hall isola todos os blocos por conta e não duplica referências ao mesmo original", () => {
   const a = photo("a", "ac1", {

@@ -845,13 +845,33 @@ textarea:focus-visible {
 .file-meta:empty {
   display: none;
 }
-.file-action-btn.action-menu-btn {
+.file-actions {
+  gap: 2px;
+}
+.file-action-btn:is(.action-menu-btn, .download-btn) {
+  display: grid;
+  place-items: center;
+  opacity: 1;
   width: 28px;
+  min-width: 28px;
   height: 28px;
   min-height: 28px;
   padding: 0;
   color: var(--text2);
   background: transparent;
+}
+.file-action-btn:is(.action-menu-btn, .download-btn):hover,
+.action-menu-btn[aria-expanded="true"] {
+  background: var(--bg3);
+  color: var(--accent);
+}
+.file-action-menu {
+  max-height: min(55vh, var(--menu-space, 55vh));
+  overscroll-behavior: contain;
+}
+.file-action-menu.opens-above {
+  top: auto;
+  bottom: calc(100% + 7px);
 }
 .hall-pin-btn {
   position: absolute;

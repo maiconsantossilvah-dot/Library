@@ -1,4 +1,5 @@
 import { createPrivateVault } from "./private-vault.js";
+import { normalizeFile } from "./hall-model.js";
 import { icon } from "./icons.js";
 
 const escape = (value) =>
@@ -246,7 +247,7 @@ export function installPrivateVault(api) {
         if (row.collection === "vault_folders") {
           folderId = row.id;
           void renderContents();
-        } else void showFile({ id: row.id, ...row.data });
+        } else void showFile(normalizeFile({ id: row.id, ...row.data }));
       };
     });
     host.querySelectorAll("[data-private-restore]").forEach((button) => {

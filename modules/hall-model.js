@@ -26,12 +26,33 @@ export const BLOCKS = [
   ["activity", "Atividade e sincronização"],
 ];
 
+const PHOTO_EXTENSION_PATTERN =
+  /\.(?:arw|avif|bmp|cr2|cr3|dng|gif|heic|heif|iiq|jpe?g|jfif|jp2|jxl|nef|orf|pef|png|qoi|raf|raw|rw2|svg|tga|tif?f|webp)$/i;
+
+function isPsd(file) {
+  return (
+    /\.psd$/i.test(file.name || "") ||
+    /^image\/(?:vnd\.adobe\.photoshop|x-photoshop|photoshop|psd|x-psd)$/i.test(
+      file.mimeType || file.type || "",
+    )
+  );
+}
+
+export function getFileType(file) {
+  if (isPsd(file)) return "document";
+  const mime = file.mimeType || file.type || "";
+  if (mime.startsWith("image/") || PHOTO_EXTENSION_PATTERN.test(file.name || ""))
+    return "image";
+  return mime.startsWith("video/") ? "video" : "document";
+}
+
 export function normalizeFile(file = {}) {
   if (file.privateVault) return file;
   const pinned =
     file.pinned && typeof file.pinned === "object" ? file.pinned : null;
   return {
     ...file,
+    ...(isPsd(file) ? { fileType: "document" } : {}),
     accountSlot: file.accountSlot || file.accountId || "",
     rating: Math.round(clamp(file.rating, 0, 5)),
     pinned: pinned
