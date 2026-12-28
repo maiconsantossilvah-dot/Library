@@ -397,6 +397,20 @@
           </div>
         </div>
 
+        <div class="library-tabbar" id="libraryTabBar" hidden>
+          <div class="sr-only" role="tablist" aria-label="Abas da biblioteca"></div>
+          <div class="library-tablist" data-library-tablist></div>
+          <button class="view-btn library-tab-tool" type="button" data-library-add
+            title="Nova aba (Ctrl+T)" aria-label="Nova aba" aria-keyshortcuts="Control+T">
+            <span data-icon="Plus"></span>
+          </button>
+          <button class="view-btn library-tab-tool" type="button" data-library-split
+            title="Visualização dividida" aria-label="Visualização dividida" aria-pressed="false">
+            <span class="library-split-icon" aria-hidden="true"></span>
+          </button>
+          <div class="library-tab-menu" role="menu" aria-label="Opções da aba" hidden></div>
+        </div>
+
         <!-- CONTENT AREA -->
         <div class="content" id="content" tabindex="-1">
           <section
@@ -590,8 +604,20 @@
           >
             <header class="library-page-header">
               <div>
-                <div class="breadcrumb" id="breadcrumb">
-                  <span>Todos os Arquivos</span>
+                <div class="library-breadcrumb-row">
+                  <div class="library-history" role="group" aria-label="Histórico da aba">
+                    <button class="view-btn" type="button" id="libraryBack" aria-label="Voltar"
+                      aria-keyshortcuts="Alt+ArrowLeft" title="Voltar (Alt+←)" disabled>
+                      <span data-icon="ChevronLeft"></span>
+                    </button>
+                    <button class="view-btn" type="button" id="libraryForward" aria-label="Avançar"
+                      aria-keyshortcuts="Alt+ArrowRight" title="Avançar (Alt+→)" disabled>
+                      <span data-icon="ChevronRight"></span>
+                    </button>
+                  </div>
+                  <div class="breadcrumb" id="breadcrumb">
+                    <span>Todos os Arquivos</span>
+                  </div>
                 </div>
                 <h2 id="currentFolderTitle">Todos os arquivos</h2>
                 <p id="currentFolderMeta">Seu acervo completo.</p>
@@ -802,58 +828,79 @@
               </div>
             </div>
 
-            <section
-              class="folder-children-section"
-              id="folderChildrenSection"
-              hidden
-              aria-label="Subpastas"
-            >
-              <div class="folder-children-heading">
-                <span class="eyebrow">Pastas</span>
-                <span id="folderChildrenCount">0 subpastas</span>
-              </div>
-              <div class="folder-children-grid" id="folderChildrenGrid"></div>
-            </section>
-
-            <div class="empty-state" id="emptyState">
-              <div class="empty-icon" aria-hidden="true">
-                <span data-icon="FolderOpen"></span>
-              </div>
-              <h3 class="empty-title" id="emptyTitle">Cofre vazio</h3>
-              <p class="empty-sub" id="emptySub">
-                Adicione arquivos para começar a organizar seu acervo.
-              </p>
-              <div class="empty-actions">
-                <button
-                  class="empty-action"
-                  id="clearSearchFilters"
-                  type="button"
+            <div class="library-panes" id="libraryPanes" role="tabpanel" aria-label="Conteúdo das abas">
+              <section class="library-pane" id="libraryPane" aria-label="Biblioteca" tabindex="-1">
+                <header class="library-pane-header">
+                  <div class="library-history" role="group" aria-label="Navegação do painel">
+                    <button class="view-btn" type="button" data-pane-part="back" aria-label="Voltar no painel" title="Voltar">
+                      <span data-icon="ChevronLeft"></span>
+                    </button>
+                    <button class="view-btn" type="button" data-pane-part="forward" aria-label="Avançar no painel" title="Avançar">
+                      <span data-icon="ChevronRight"></span>
+                    </button>
+                    <button class="view-btn" type="button" data-pane-part="up" aria-label="Subir no painel" title="Pasta pai">
+                      <span data-icon="ArrowUp"></span>
+                    </button>
+                  </div>
+                  <span class="library-pane-caption" data-pane-part="caption"></span>
+                </header>
+                <section
+                  class="folder-children-section"
+                  id="folderChildrenSection" data-pane-part="folders"
                   hidden
+                  aria-label="Subpastas"
                 >
-                  Limpar busca e filtros
-                </button>
-                <button class="empty-action primary" type="button" data-upload>
-                  Enviar arquivos
-                </button>
-                <button
-                  class="empty-action"
-                  id="emptyNewFolderBtn"
-                  type="button"
-                >
-                  Criar pasta
-                </button>
-              </div>
-            </div>
-            <h3 class="files-heading" id="filesHeading" hidden>Arquivos</h3>
-            <div class="grid" id="fileGrid"></div>
-            <div class="load-more-wrap">
-              <button
-                class="load-more-btn"
-                id="loadMoreBtn"
-                style="display: none"
-              >
-                Carregar mais
-              </button>
+                  <div class="folder-children-heading">
+                    <span class="eyebrow">Pastas</span>
+                    <span id="folderChildrenCount" data-pane-part="folder-count">0 subpastas</span>
+                  </div>
+                  <div class="folder-children-grid" id="folderChildrenGrid" data-pane-part="folder-grid"></div>
+                </section>
+
+                <div class="empty-state" id="emptyState" data-pane-part="empty">
+                  <div class="empty-icon" aria-hidden="true">
+                    <span data-icon="FolderOpen"></span>
+                  </div>
+                  <h3 class="empty-title" id="emptyTitle" data-pane-part="empty-title">Cofre vazio</h3>
+                  <p class="empty-sub" id="emptySub" data-pane-part="empty-sub">
+                    Adicione arquivos para começar a organizar seu acervo.
+                  </p>
+                  <div class="empty-actions" data-pane-part="empty-actions">
+                    <button
+                      class="empty-action"
+                      id="clearSearchFilters" data-library-clear
+                      type="button"
+                      hidden
+                    >
+                      Limpar busca e filtros
+                    </button>
+                    <button class="empty-action primary" type="button" data-upload>
+                      Enviar arquivos
+                    </button>
+                    <button
+                      class="empty-action"
+                      id="emptyNewFolderBtn" data-library-create
+                      type="button"
+                    >
+                      Criar pasta
+                    </button>
+                  </div>
+                </div>
+                <h3 class="files-heading" id="filesHeading" data-pane-part="heading" hidden>Arquivos</h3>
+                <div class="grid catalog-grid" id="fileGrid" data-pane-part="grid"></div>
+                <div class="load-more-wrap">
+                  <button
+                    class="load-more-btn"
+                    id="loadMoreBtn" data-pane-part="more"
+                    style="display: none"
+                  >
+                    Carregar mais
+                  </button>
+                </div>
+              </section>
+              <div class="library-pane-divider" role="separator" tabindex="0" hidden
+                aria-label="Redimensionar painéis" aria-orientation="vertical"
+                aria-valuemin="25" aria-valuemax="75" aria-valuenow="50"></div>
             </div>
           </section>
         </div>
@@ -2170,6 +2217,9 @@
       <div class="modal folder-actions-modal">
         <h2 class="modal-title" id="folderActionsTitle">Pasta</h2>
         <div class="folder-action-list">
+          <button class="folder-action-option" id="folderActionNewTab" type="button">
+            Abrir em nova aba
+          </button>
           <button
             class="folder-action-option"
             id="folderActionLink"

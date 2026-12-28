@@ -311,41 +311,41 @@ body[data-account-badges="false"] .file-account-badge {
   gap: inherit;
   align-content: start;
 }
-.vault-reimagined #fileGrid:not(.list-view):not(.gallery-view) {
+.vault-reimagined .catalog-grid:not(.list-view):not(.gallery-view) {
   gap: var(--catalog-gap, 16px);
 }
-.vault-reimagined #fileGrid .file-card {
+.vault-reimagined .catalog-grid .file-card {
   border-radius: var(--catalog-radius, 12px);
 }
 .vault-reimagined
-  #fileGrid[data-density="compact"]:not(.list-view):not(.gallery-view) {
+  .catalog-grid[data-density="compact"]:not(.list-view):not(.gallery-view) {
   grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
 }
 .vault-reimagined
-  #fileGrid[data-density="wide"]:not(.list-view):not(.gallery-view) {
+  .catalog-grid[data-density="wide"]:not(.list-view):not(.gallery-view) {
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
 }
-.vault-reimagined #fileGrid[data-aspect="square"] .file-thumb {
+.vault-reimagined .catalog-grid[data-aspect="square"] .file-thumb {
   aspect-ratio: 1;
 }
-.vault-reimagined #fileGrid[data-aspect="portrait"] .file-thumb {
+.vault-reimagined .catalog-grid[data-aspect="portrait"] .file-thumb {
   aspect-ratio: 4/5;
 }
 .vault-reimagined
-  #fileGrid[data-layout="masonry"]:not(.list-view):not(.gallery-view) {
+  .catalog-grid[data-layout="masonry"]:not(.list-view):not(.gallery-view) {
   display: block;
   columns: 3;
   column-gap: var(--catalog-gap);
 }
-.vault-reimagined #fileGrid[data-layout="masonry"] .file-card {
+.vault-reimagined .catalog-grid[data-layout="masonry"] .file-card {
   break-inside: avoid;
   margin-bottom: var(--catalog-gap);
 }
 .vault-reimagined
-  #fileGrid[data-layout="timeline"]:not(.list-view):not(.gallery-view) {
+  .catalog-grid[data-layout="timeline"]:not(.list-view):not(.gallery-view) {
   grid-template-columns: 1fr;
 }
-.vault-reimagined #fileGrid[data-hover="none"] .file-card:hover img {
+.vault-reimagined .catalog-grid[data-hover="none"] .file-card:hover img {
   transform: none;
 }
 :is(.hall-editor, .hall-media-block, .linked-folder-controls, .rating-panel)
@@ -383,11 +383,11 @@ body[data-account-badges="false"] .file-account-badge {
   }
   [data-hall-layout="masonry"] .hall-media-grid,
   .vault-reimagined
-    #fileGrid[data-layout="masonry"]:not(.list-view):not(.gallery-view) {
+    .catalog-grid[data-layout="masonry"]:not(.list-view):not(.gallery-view) {
     columns: 2;
   }
   .vault-reimagined
-    #fileGrid[data-density="wide"]:not(.list-view):not(.gallery-view) {
+    .catalog-grid[data-density="wide"]:not(.list-view):not(.gallery-view) {
     grid-template-columns: 1fr;
   }
 }

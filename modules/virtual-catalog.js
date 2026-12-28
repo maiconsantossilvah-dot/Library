@@ -29,7 +29,8 @@ export function mountVirtualCatalog(
         if (entry.isIntersecting) mount(page);
         else if (
           page.dataset.mounted &&
-          !page.contains(document.activeElement)
+          !page.contains(document.activeElement) &&
+          !page.querySelector(".is-dragging")
         ) {
           const height = page.getBoundingClientRect().height;
           if (!height) continue;

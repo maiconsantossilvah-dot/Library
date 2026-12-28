@@ -610,8 +610,10 @@ export class GoogleDriveManager {
     );
   }
 
-  async moveFile(slot, fileId, targetParentId) {
+  async moveFile(slot, fileId, targetParentId, { expectedParent } = {}) {
     const current = await this.getMetadata(slot, fileId, "id,parents");
+    if (expectedParent && (current.parents?.length !== 1 || current.parents[0] !== expectedParent))
+      throw new Error("A pasta de origem mudou durante a transferência.");
     if (current.parents?.length === 1 && current.parents[0] === targetParentId)
       return current;
     const removeParents = (current.parents || [])
@@ -629,14 +631,14 @@ export class GoogleDriveManager {
     );
   }
 
-  async listFolderChildren(slot, folderId) {
+  async listFolderChildren(slot, folderId, { names = false } = {}) {
     const files = [];
     const literal = folderId.replace(/[\\']/g, "\\$&");
     let pageToken;
     do {
       const params = new URLSearchParams({
         q: "'" + literal + "' in parents and trashed = false",
-        fields: "nextPageToken,files(id)",
+        fields: names ? "nextPageToken,files(id,name)" : "nextPageToken,files(id)",
         spaces: "drive",
         pageSize: "1000",
         ...(pageToken ? { pageToken } : {}),

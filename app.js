@@ -53,6 +53,16 @@ import { installInterface } from "./modules/interface.js";
 import { registerPwa } from "./modules/pwa.js";
 import { installPrivacy } from "./modules/privacy.js";
 import { installPrivateVault } from "./modules/vault-interface.js";
+import {
+  createLibraryTabs,
+  libraryTabShortcut,
+  PAGE_SIZE,
+  ROOT_ID,
+  TAB_SESSION_KEY,
+} from "./modules/library-tabs.js";
+import { installLibraryTabBar } from "./modules/library-tab-bar.js";
+import { installLibraryPanes } from "./modules/library-panes.js";
+import { moveLibraryCatalogItems } from "./modules/library-transfer.js";
 import { installVideoScenes, captureCover } from "./modules/video-scenes.js";
 import { createLibraryWallpaper } from "./modules/library-wallpaper.js";
 import { createByteLimiter, runLimitedQueue } from "./modules/async-queue.js";
@@ -84,8 +94,6 @@ let hallUI;
 let hallSettings = {};
 let accountIdentities = {};
 let unsubHallSettings, unsubAccountIdentities;
-let includeLinkedAccounts = false;
-let linkedAccountFilter = "all";
 let minimumRating = 0;
 const folderCreationLocks = new Map();
 let legacyMigrationTask;
@@ -97,30 +105,10 @@ let accountSearchValue = "";
 let accountFilterValue = "all";
 let accountReviewQueue = [];
 const driveAccountRuntime = new Map();
-const ROOT_ID = "root";
 const NAV_MEMORY_KEY = "vault_navigation_v1";
-const NAV_VIEW_MODES = new Set([
-  "grid",
-  "list",
-  "gallery",
-  "folders",
-  "timeline",
-]);
-const NAV_CONTENT_SCOPES = new Set([
-  "all",
-  "media",
-  "image",
-  "video",
-  "document",
-  "duplicates",
-  "screenshots",
-  "trash",
-  "recent",
-  "untagged",
-  "largeVideos",
-  "important",
-  "favorites",
-]);
+const FILE_DRAG_TYPE = "application/x-vault-file-ids";
+const FOLDER_DRAG_TYPE = "application/x-vault-folder-id";
+let libraryMoveQueue = Promise.resolve();
 const DEFAULT_TAG_COLOR = "#4bce97";
 const RECENTLY_VIEWED_KEY = "vault_recently_viewed_v1";
 const PINNED_FOLDERS_KEY = "vault_pinned_folders_v1";
@@ -151,25 +139,24 @@ function readPersistedDriveThumbnails() {
   );
 }
 
-function loadNavigationMemory() {
+function loadNavigationMemory(key) {
   try {
-    const saved = JSON.parse(localStorage.getItem(NAV_MEMORY_KEY) || "null");
+    const saved = JSON.parse(localStorage.getItem(key) || "null");
     return saved && typeof saved === "object" ? saved : {};
   } catch {
     return {};
   }
 }
 
-const savedNavigation = loadNavigationMemory();
+const savedTabSession = loadNavigationMemory(TAB_SESSION_KEY);
+const libraryTabs = createLibraryTabs(savedTabSession, loadNavigationMemory(NAV_MEMORY_KEY));
+let libraryTabBar, libraryPaneView;
+let navigationSaveTimer;
 let currentSearch = "";
 let activeSearchTags = new Set();
-let currentSort = "newest";
 let thumbQuality = localStorage.getItem("vault_thumb_quality") || "medium";
 let activeAccountView =
   localStorage.getItem("vault_drive_account_view") || "all";
-let isCompactView = false;
-let isSelectMode = false;
-let selectedIds = new Set();
 let pinnedFolderIds = new Set(readStoredArray(PINNED_FOLDERS_KEY));
 let recentlyViewed = readStoredArray(RECENTLY_VIEWED_KEY)
   .filter((entry) => entry?.id && Number.isFinite(entry.viewedAt))
@@ -185,6 +172,7 @@ let folderChildrenByParent = new Map();
 let fileById = new Map();
 let automaticFolderCovers = null;
 let activeFileCountByFolder = new Map();
+let activeFilesByFolder = new Map();
 let descendantFileCountByFolder = new Map();
 let descendantFolderCountByFolder = new Map();
 let duplicateFileIds = new Set();
@@ -192,19 +180,13 @@ let dashboardRenderFrame = 0;
 let dashboardRenderTimer = null;
 let searchRenderTimer = null;
 const navState = {
-  section: "home",
-  folderId:
-    typeof savedNavigation.folderId === "string" &&
-    savedNavigation.folderId.trim()
-      ? savedNavigation.folderId
-      : ROOT_ID,
-  viewMode: NAV_VIEW_MODES.has(savedNavigation.viewMode)
-    ? savedNavigation.viewMode
-    : "grid",
-  contentScope: NAV_CONTENT_SCOPES.has(savedNavigation.contentScope)
-    ? savedNavigation.contentScope
-    : "all",
-  expandedFolders: new Set([ROOT_ID, savedNavigation.folderId].filter(Boolean)),
+  section: savedTabSession.inLibrary === true ? "files" : "home",
+  get folderId() { return libraryTabs.active.folderId; },
+  get viewMode() { return libraryTabs.active.viewMode; },
+  set viewMode(mode) { libraryTabs.active.viewMode = mode; },
+  get contentScope() { return libraryTabs.active.contentScope; },
+  set contentScope(scope) { libraryTabs.active.contentScope = scope; },
+  expandedFolders: new Set([ROOT_ID, libraryTabs.active.folderId]),
 };
 const VIEW_BUTTONS = {
   grid: "viewGrid",
@@ -266,8 +248,6 @@ let lightboxInfoVisible =
   localStorage.getItem("vault_viewer_details") !== "hidden";
 let lightboxFitMode = "fit";
 let lightboxPrefetchTimer = null;
-let loadMoreObserver = null;
-let disposeVirtualCatalog;
 let mangaState = {
   pages: [],
   index: 0,
@@ -278,16 +258,10 @@ let mangaState = {
 let disposeMangaImages = () => {};
 let mangaPreloader = null;
 let mangaTranslator = null;
-let visibleLimit = 60;
-const PAGE_SIZE = 60;
 
 // ??? DOM refs ?????????????????????????????????????????????
 const $ = (id) => document.getElementById(id);
 const folderList = $("folderList");
-const fileGrid = $("fileGrid");
-const emptyState = $("emptyState");
-const emptyTitle = $("emptyTitle");
-const emptySub = $("emptySub");
 const breadcrumb = $("breadcrumb");
 const storageBar = $("storageBar");
 const storageText = $("storageText");
@@ -349,9 +323,6 @@ const accountReviewSkip = $("accountReviewSkip");
 const migrationLiveRegion = $("migrationLiveRegion");
 const dashboard = $("dashboard");
 const filesWorkspace = $("filesWorkspace");
-const folderChildrenSection = $("folderChildrenSection");
-const folderChildrenGrid = $("folderChildrenGrid");
-const folderChildrenCount = $("folderChildrenCount");
 const currentFolderTitle = $("currentFolderTitle");
 const currentFolderMeta = $("currentFolderMeta");
 const createSubfolderBtn = $("createSubfolderBtn");
@@ -361,7 +332,6 @@ const folderModalContext = $("folderModalContext");
 const folderDestination = $("folderDestination");
 const navHome = $("navHome");
 const navFiles = $("navFiles");
-const loadMoreBtn = $("loadMoreBtn");
 const advFolderSelect = $("advFolderSelect");
 const advPrioritySelect = $("advPrioritySelect");
 const advDateFrom = $("advDateFrom");
@@ -448,19 +418,27 @@ const connectionStatus = $("connectionStatus");
 const CFG_KEY = "vault_config_v2";
 
 function persistNavigationMemory() {
+  clearTimeout(navigationSaveTimer);
   try {
-    localStorage.setItem(
-      NAV_MEMORY_KEY,
-      JSON.stringify({
-        folderId: navState.folderId,
-        viewMode: navState.viewMode,
-        contentScope: navState.contentScope,
-      }),
-    );
+    const { folderId, viewMode, contentScope } = libraryTabs.active;
+    localStorage.setItem(NAV_MEMORY_KEY, JSON.stringify({ folderId, viewMode, contentScope }));
+    localStorage.setItem(TAB_SESSION_KEY, JSON.stringify(libraryTabs.snapshot(navState.section === "files")));
   } catch {
     // A navegação continua funcionando quando o armazenamento está bloqueado.
   }
 }
+
+function saveLibraryScroll(tab, scrollTop) {
+  if (tab.scrollTop === scrollTop) return;
+  tab.scrollTop = scrollTop;
+  clearTimeout(navigationSaveTimer);
+  navigationSaveTimer = setTimeout(persistNavigationMemory, 200);
+}
+
+window.addEventListener("pagehide", () => {
+  libraryPaneView?.capture();
+  persistNavigationMemory();
+});
 
 installAppearance();
 syncSectionUI();
@@ -901,7 +879,7 @@ async function initApp(cfg) {
 
     // Reset state
     navState.expandedFolders = new Set([ROOT_ID, navState.folderId]);
-    selectedIds.clear();
+    libraryTabs.active.selectedIds.clear();
     exitSelectMode();
 
     listenFolders();
@@ -1546,7 +1524,8 @@ function viewOnlyAccount(slot) {
   activeAccountView = slot;
   localStorage.setItem("vault_drive_account_view", slot);
   accountViewSelect.value = slot;
-  navState.folderId = ROOT_ID;
+  libraryPaneView?.capture();
+  reconcileLibraryTabs();
   rebuildFolderIndexes();
   rebuildFileIndexes();
   renderAccountControls();
@@ -1727,8 +1706,9 @@ function listenFolders() {
         pinnedFolderIds = new Set(validPinnedIds);
         persistPinnedFolders();
       }
+      const previousFolders = folderById;
       rebuildFolderIndexes();
-      ensureCurrentFolderExists();
+      reconcileLibraryTabs(previousFolders);
       renderBreadcrumb();
       renderFolderList();
       populateFolderFilter();
@@ -1781,6 +1761,7 @@ function listenHallSettings() {
     (snap) => {
       hallSettings = Object.fromEntries(snap.docs.map((d) => [d.id, d.data()]));
       applyScopeAppearance();
+      scheduleCatalogRender();
       hallUI?.render();
     },
     (e) => showToast(e.message, "error"),
@@ -1818,8 +1799,12 @@ function applyScopeAppearance() {
     mainEl.style.setProperty("--accent", config.accentColor);
   else mainEl.style.removeProperty("--accent");
   document.body.dataset.accountBadges = String(config.showAccountBadges);
-  const folderConfig = getFolder(navState.folderId)?.grid || {};
-  const grid = { ...config.grid, ...folderConfig };
+  return config.grid;
+}
+
+function applyGridAppearance(fileGrid, tab, scopeGrid) {
+  const folderConfig = getFolder(tab.folderId)?.grid || {};
+  const grid = { ...scopeGrid, ...folderConfig };
   fileGrid.dataset.density = grid.density;
   fileGrid.dataset.aspect = grid.aspect;
   fileGrid.dataset.layout = grid.layout;
@@ -1869,15 +1854,15 @@ function renderLinkedFolderControls(folder) {
   const accounts = folderAccounts(folder || {});
   panel.hidden = accounts.length < 2;
   if (panel.hidden) return;
-  panel.innerHTML = `<label><input type="checkbox" id="includeLinkedAccounts"${includeLinkedAccounts ? " checked" : ""}> Incluir contas vinculadas</label><label>Conta nesta pasta <select id="linkedFolderAccountFilter"><option value="all">Todas as contas vinculadas</option>${accounts.map((slot) => `<option value="${slot}"${linkedAccountFilter === slot ? " selected" : ""}>${esc(accountLabel(slot))}</option>`).join("")}</select></label>`;
+  panel.innerHTML = `<label><input type="checkbox" id="includeLinkedAccounts"${libraryTabs.active.includeLinkedAccounts ? " checked" : ""}> Incluir contas vinculadas</label><label>Conta nesta pasta <select id="linkedFolderAccountFilter"><option value="all">Todas as contas vinculadas</option>${accounts.map((slot) => `<option value="${slot}"${libraryTabs.active.linkedAccountFilter === slot ? " selected" : ""}>${esc(accountLabel(slot))}</option>`).join("")}</select></label>`;
   $("includeLinkedAccounts").onchange = (e) => {
-    includeLinkedAccounts = e.target.checked;
-    linkedAccountFilter = "all";
+    libraryTabs.active.includeLinkedAccounts = e.target.checked;
+    libraryTabs.active.linkedAccountFilter = "all";
     closeLightbox();
     renderGrid();
   };
   $("linkedFolderAccountFilter").onchange = (e) => {
-    linkedAccountFilter = e.target.value;
+    libraryTabs.active.linkedAccountFilter = e.target.value;
     closeLightbox();
     renderGrid();
   };
@@ -1942,8 +1927,8 @@ async function editFolderLinks(folder) {
     return;
   plan.changes.at(-1).data.uploadPolicy = values.uploadPolicy;
   await updateCatalogBatch(db, plan.changes);
-  includeLinkedAccounts = false;
-  linkedAccountFilter = "all";
+  libraryTabs.active.includeLinkedAccounts = false;
+  libraryTabs.active.linkedAccountFilter = "all";
   renderGrid();
   showToast("Vínculos da pasta atualizados", "success");
 }
@@ -2024,12 +2009,17 @@ function rebuildFileIndexes() {
   automaticFolderCovers = null;
   fileById = new Map(files.map((file) => [file.id, file]));
   activeFileCountByFolder = new Map();
+  activeFilesByFolder = new Map();
   duplicateFileIds = new Set();
   const duplicateGroups = new Map();
 
   files.forEach((file) => {
-    if (!isActiveFile(file) || !matchesAccountView(file)) return;
+    if (!isActiveFile(file)) return;
     const folderId = normalizeFolderId(file.folderId);
+    const siblings = activeFilesByFolder.get(folderId) || [];
+    siblings.push(file);
+    activeFilesByFolder.set(folderId, siblings);
+    if (!matchesAccountView(file)) return;
     activeFileCountByFolder.set(
       folderId,
       (activeFileCountByFolder.get(folderId) || 0) + 1,
@@ -2088,15 +2078,26 @@ function getFolder(folderId) {
   return folderById.get(folderId) || null;
 }
 
-function ensureCurrentFolderExists() {
-  if (
-    navState.folderId !== ROOT_ID &&
-    (!getFolder(navState.folderId) ||
-      !matchesAccountView(getFolder(navState.folderId)))
-  ) {
-    navState.folderId = ROOT_ID;
-    persistNavigationMemory();
-  }
+function isLibraryFolderAvailable(folderId) {
+  const folder = getFolder(folderId);
+  return folderId === ROOT_ID || (!!folder && matchesAccountView(folder));
+}
+
+function reconcileLibraryTabs(previousFolders = folderById) {
+  const moved = libraryTabs.reconcile(isLibraryFolderAvailable, (folderId) => {
+    const visited = new Set([folderId]);
+    let parentId = previousFolders.get(folderId)?.parentId;
+    while (parentId && !visited.has(parentId)) {
+      if (isLibraryFolderAvailable(parentId)) return parentId;
+      visited.add(parentId);
+      parentId = previousFolders.get(parentId)?.parentId;
+    }
+    return ROOT_ID;
+  });
+  if (moved) showToast(moved === 1
+    ? "A pasta de uma aba não está disponível. A aba foi aberta em um diretório acessível."
+    : "Há pastas indisponíveis. As abas foram abertas em diretórios acessíveis.");
+  persistNavigationMemory();
 }
 
 function getFolderChildren(parentId = ROOT_ID) {
@@ -2215,7 +2216,7 @@ function renderPinnedFolders() {
     .forEach((button) => {
       const folderId = button.dataset.pinnedFolder;
       button.onclick = () => dispatchNavigation("open", { folderId });
-      attachFolderDrop(button, folderId);
+      attachFolderInteractions(button, folderId);
     });
 }
 
@@ -2273,7 +2274,7 @@ function renderFolderTreeNode(folder, depth) {
     if (navState.folderId === folder.id) return;
     dispatchNavigation("open", { folderId: folder.id });
   };
-  attachFolderDrop(li, folder.id);
+  attachFolderInteractions(li, folder.id);
   folderList.appendChild(li);
 
   if (hasChildren && isExpanded) {
@@ -2331,6 +2332,8 @@ const NAV_COMMANDS = {
   open: ({ folderId }) => setCurrentFolder(folderId),
   root: () => setCurrentFolder(ROOT_ID),
   up: () => setCurrentFolder(getParentFolderId(navState.folderId)),
+  back: () => travelLibraryTab("back"),
+  forward: () => travelLibraryTab("forward"),
   toggle: ({ folderId }) => toggleFolderExpanded(folderId),
 };
 
@@ -2346,9 +2349,16 @@ function getParentFolderId(folderId) {
 
 function syncSectionUI() {
   const isHome = navState.section === "home";
+  const leavingFiles = document.body.dataset.section === "files" && navState.section !== "files";
+  if (leavingFiles) {
+    libraryPaneView?.capture();
+    libraryTabBar?.closeMenu();
+  }
+  $("libraryTabBar").hidden = navState.section !== "files";
   if (document.body.dataset.section === "vault" && navState.section !== "vault")
     privateVaultUI?.lock();
   document.body.dataset.section = navState.section;
+  if (leavingFiles) persistNavigationMemory();
   dashboard.hidden = !isHome;
   filesWorkspace.hidden = navState.section !== "files";
   $("privateWorkspace").hidden = navState.section !== "vault";
@@ -2387,8 +2397,8 @@ function syncSectionUI() {
 }
 
 function openHomeSection() {
-  isSelectMode = false;
-  selectedIds.clear();
+  libraryTabs.active.selectMode = false;
+  libraryTabs.active.selectedIds.clear();
   $("viewSelect").classList.remove("active");
   updateBulkBar();
   navState.section = "home";
@@ -2424,12 +2434,14 @@ function openLibraryView(options = {}) {
     advDateTo.value = "";
   }
   navState.section = "files";
-  navState.folderId = normalizeFolderId(folderId);
+  if (normalizeFolderId(folderId) !== navState.folderId) {
+    libraryPaneView?.capture();
+    libraryTabs.navigate(normalizeFolderId(folderId));
+  }
   navState.contentScope = contentScope;
   navState.viewMode = VIEW_BUTTONS[viewMode] ? viewMode : "grid";
-  visibleLimit = PAGE_SIZE;
-  isSelectMode = false;
-  selectedIds.clear();
+  libraryTabs.active.selectMode = false;
+  libraryTabs.active.selectedIds.clear();
   $("viewSelect").classList.remove("active");
   syncSectionUI();
   expandFolderPath(navState.folderId);
@@ -2442,23 +2454,103 @@ function openLibraryView(options = {}) {
   persistNavigationMemory();
 }
 
-function setCurrentFolder(folderId) {
-  includeLinkedAccounts = false;
-  linkedAccountFilter = "all";
-  navState.section = "files";
-  syncSectionUI();
-  navState.folderId = normalizeFolderId(folderId);
-  navState.contentScope = "all";
-  setActiveFilterChip("all");
+function refreshLibraryNavigation() {
   expandFolderPath(navState.folderId);
-  syncLegacyFolderPath();
   renderBreadcrumb();
   renderFolderList();
+}
+
+function setCurrentFolder(folderId) {
+  folderId = normalizeFolderId(folderId);
+  if (!isLibraryFolderAvailable(folderId)) {
+    showToast("Esta pasta não está disponível.", "error");
+    return;
+  }
+  libraryPaneView?.capture();
+  const previousPane = libraryPaneView?.get(libraryTabs.active.id)?.element;
+  const restoreFocus = previousPane?.contains(document.activeElement);
+  libraryTabs.navigate(folderId);
+  libraryTabs.active.includeLinkedAccounts = false;
+  libraryTabs.active.linkedAccountFilter = "all";
+  libraryTabs.active.selectedIds.clear();
+  navState.section = "files";
+  syncSectionUI();
+  refreshLibraryNavigation();
   renderGrid();
+  if (restoreFocus) previousPane.focus({ preventScroll: true });
   sidebar.classList.remove("mobile-open");
-  selectedIds.clear();
-  updateBulkBar();
   persistNavigationMemory();
+}
+
+function travelLibraryTab(direction) {
+  libraryPaneView?.capture();
+  if (!libraryTabs.travel(direction)) return;
+  refreshLibraryNavigation();
+  renderGrid();
+  persistNavigationMemory();
+}
+
+function describeLibraryLocation(folderId) {
+  const folder = getFolder(folderId);
+  return {
+    title: folder?.name || "Biblioteca",
+    iconName: folder ? "Folder" : "Library",
+    path: folder ? "Biblioteca / " + getFolderPathLabel(folderId) : "Biblioteca",
+  };
+}
+
+function changeLibraryTab(command, id = libraryTabs.active.id, { focus = false } = {}) {
+  id ||= libraryTabs.active.id;
+  if (command === "activate" && id === libraryTabs.active.id) {
+    if (focus) libraryTabBar.focusActive();
+    return;
+  }
+  libraryPaneView.capture();
+  const operations = {
+    activate: () => libraryTabs.activate(id),
+    new: () => libraryTabs.open(),
+    duplicate: () => libraryTabs.duplicate(id),
+    close: () => libraryTabs.close(id),
+    others: () => libraryTabs.close(id, "others"),
+    right: () => libraryTabs.close(id, "right"),
+    reopen: () => libraryTabs.reopen(),
+    next: () => libraryTabs.cycle(1),
+    previous: () => libraryTabs.cycle(-1),
+    split: () => { libraryTabs.toggleSplit(); return true; },
+  };
+  const target = libraryTabs.tabs[Number(command) - 1];
+  const changed = operations[command] ? operations[command]()
+    : libraryTabs.activate((command === "9" ? libraryTabs.tabs.at(-1) : target)?.id);
+  if (changed) {
+    closeActionMenus();
+    refreshLibraryNavigation();
+    renderGrid({ preservePanes: true });
+    persistNavigationMemory();
+  }
+  if (focus) libraryTabBar.focusActive();
+}
+
+function openDirectoryTab(folderId) {
+  if (!isLibraryFolderAvailable(folderId)) {
+    showToast("Esta pasta não está disponível.", "error");
+    return;
+  }
+  libraryPaneView.capture();
+  libraryTabs.open(folderId);
+  navState.section = "files";
+  syncSectionUI();
+  sidebar.classList.remove("mobile-open");
+  refreshLibraryNavigation();
+  renderGrid({ preservePanes: true });
+  persistNavigationMemory();
+  libraryTabBar.focusActive();
+}
+
+function reorderLibraryTab(id, targetId, after, focus) {
+  if (!libraryTabs.reorder(id, targetId, after)) return;
+  libraryTabBar.render();
+  persistNavigationMemory();
+  if (focus) libraryTabBar.focusActive();
 }
 
 function navigateFolder(folderId) {
@@ -2507,67 +2599,21 @@ function renderBreadcrumb() {
 
 // ??? Grid ?????????????????????????????????????????????????
 const CONTENT_STRATEGIES = {
-  all: () => sortFiles(applyFilter(getFilesForCurrentFolder())),
-  media: () => sortFiles(applyFilter(getFilesForCurrentFolder())),
-  image: () => sortFiles(applyFilter(getFilesForCurrentFolder())),
-  video: () => sortFiles(applyFilter(getFilesForCurrentFolder())),
-  document: () => sortFiles(applyFilter(getFilesForCurrentFolder())),
-  duplicates: () => sortFiles(applyFilter(getDuplicateFiles())),
-  screenshots: () =>
-    sortFiles(
-      applyFilter(
-        files.filter((file) => isActiveFile(file) && file.isScreenshot),
-      ),
-    ),
-  trash: () => sortFiles(applyFilter(files.filter((file) => file.deletedAt))),
-  recent: () => sortFiles(applyFilter(files.filter(isActiveFile))).slice(0, 30),
-  untagged: () =>
-    sortFiles(
-      applyFilter(
-        files.filter(
-          (file) => isActiveFile(file) && normalizeTags(file.tags).length === 0,
-        ),
-      ),
-    ),
-  largeVideos: () =>
-    sortFiles(
-      applyFilter(
-        files.filter(
-          (file) =>
-            isActiveFile(file) &&
-            file.fileType === "video" &&
-            (file.size || 0) > 100 * 1024 * 1024,
-        ),
-      ),
-    ),
-  important: () =>
-    sortFiles(
-      applyFilter(
-        files.filter(
-          (file) =>
-            isActiveFile(file) &&
-            (file.priority === "important" || file.priority === "critical"),
-        ),
-      ),
-    ),
-  favorites: () =>
-    sortFiles(
-      applyFilter(files.filter((file) => file.favorite && isActiveFile(file))),
-    ),
+  duplicates: getDuplicateFiles,
+  screenshots: () => files.filter((file) => isActiveFile(file) && file.isScreenshot),
+  trash: () => files.filter((file) => file.deletedAt),
+  recent: () => files.filter(isActiveFile),
+  untagged: () => files.filter((file) => isActiveFile(file) && normalizeTags(file.tags).length === 0),
+  largeVideos: () => files.filter((file) => isActiveFile(file) &&
+    file.fileType === "video" && (file.size || 0) > 100 * 1024 * 1024),
+  important: () => files.filter((file) => isActiveFile(file) &&
+    ["important", "critical"].includes(file.priority)),
+  favorites: () => files.filter((file) => file.favorite && isActiveFile(file)),
 };
 
-const VIEW_RENDERERS = {
-  folders: renderFolderItems,
-  timeline: renderTimelineViewItems,
-  grid: renderFileItems,
-  list: renderFileItems,
-  gallery: renderFileItems,
-};
-
-function updateLibraryWorkspaceHeader() {
+function updateLibraryWorkspaceHeader(directFiles) {
   const isRoot = navState.folderId === ROOT_ID;
   const folder = isRoot ? null : getFolder(navState.folderId);
-  const directFiles = getContentFiles().length;
   const directFolders = getFolderChildren(navState.folderId).length;
   const scopeTitle = {
     favorites: "Favoritos",
@@ -2614,168 +2660,120 @@ function updateLibraryWorkspaceHeader() {
   );
 }
 
-function shouldShowFolderChildren() {
-  return (
-    navState.section === "files" &&
-    navState.viewMode !== "folders" &&
-    navState.contentScope === "all" &&
-    !advancedFilters.folderId &&
-    !advancedFilters.priority &&
-    !advancedFilters.dateFrom &&
-    !advancedFilters.dateTo
-  );
+function shouldShowFolderChildren(tab) {
+  return tab.viewMode !== "folders" && tab.contentScope === "all" &&
+    !Object.values(advancedFilters).some(Boolean);
 }
 
-function renderFolderChildrenSection() {
-  if (!folderChildrenSection || !folderChildrenGrid) return 0;
-  if (!shouldShowFolderChildren()) {
-    folderChildrenSection.hidden = true;
-    folderChildrenGrid.replaceChildren();
-    return 0;
-  }
-  const children = getFolderChildren(navState.folderId).filter(
-    folderMatchesSearch,
-  );
-  folderChildrenSection.hidden = children.length === 0;
-  folderChildrenCount.textContent = String(children.length);
-  const fragment = document.createDocumentFragment();
-  children.forEach((folder) =>
-    fragment.appendChild(makeFolderCard(folder, countFilesInFolder(folder.id))),
-  );
-  folderChildrenGrid.replaceChildren(fragment);
-  hydrateDriveThumbnails(folderChildrenGrid);
+function renderFolderChildrenSection(pane, tab) {
+  const children = shouldShowFolderChildren(tab)
+    ? getFolderChildren(tab.folderId).filter(folderMatchesSearch) : [];
+  pane.folders.hidden = children.length === 0;
+  pane.folderCount.textContent = String(children.length);
+  pane.folderGrid.replaceChildren(...children.map((folder) =>
+    makeFolderCard(folder, countFilesInFolder(folder.id)),
+  ));
+  hydrateDriveThumbnails(pane.folderGrid);
   return children.length;
 }
 
-function renderGrid() {
-  disposeVirtualCatalog?.();
-  disposeVirtualCatalog = null;
+function renderGrid({ preservePanes = false } = {}) {
   renderDashboardVisibility();
-  applyScopeAppearance();
+  const scopeGrid = applyScopeAppearance();
   if (navState.section !== "files") {
-    if (fileGrid.childElementCount) fileGrid.replaceChildren();
-    if (folderChildrenGrid?.childElementCount)
-      folderChildrenGrid.replaceChildren();
-    if (folderChildrenSection) folderChildrenSection.hidden = true;
-    emptyState.style.display = "none";
-    loadMoreBtn.style.display = "none";
+    libraryPaneView?.sync([], null);
     updateContextualActions();
     updateViewA11y();
     return;
   }
-
-  updateLibraryWorkspaceHeader();
-  const visibleSubfolders = renderFolderChildrenSection();
-  fileGrid.replaceChildren();
-  fileGrid.className = getGridClassName();
-
-  let itemCount = 0;
-  let elements = [];
-  let virtualized = false;
-  if (navState.viewMode === "folders") {
-    const folderItems = getFolderChildren(navState.folderId).filter(
-      folderMatchesSearch,
-    );
-    itemCount = folderItems.length;
-    lightboxFiles = [];
-    elements = folderItems
-      .slice(0, visibleLimit)
-      .map((folder) => makeFolderCard(folder, countFilesInFolder(folder.id)));
-  } else {
-    const contentFiles = getContentFiles();
-    lightboxFiles = contentFiles;
-    itemCount = contentFiles.length;
-    if (
-      contentFiles.length > 180 &&
-      navState.viewMode === "grid" &&
-      fileGrid.dataset.layout === "grid"
-    ) {
-      disposeVirtualCatalog = mountVirtualCatalog(
-        fileGrid,
-        contentFiles,
-        makeFileCard,
-        hydrateDriveThumbnails,
-      );
-      virtualized = !!disposeVirtualCatalog;
-    }
-    const visibleFiles = virtualized ? [] : contentFiles.slice(0, visibleLimit);
-    elements =
-      navState.viewMode === "timeline" ||
-      (navState.viewMode === "grid" && fileGrid.dataset.layout === "timeline")
-        ? renderTimelineViewItems(visibleFiles)
-        : visibleFiles.map(makeFileCard);
-  }
-
-  const filesHeading = $("filesHeading");
-  filesHeading.hidden = itemCount === 0;
-  filesHeading.textContent = (navState.viewMode === "folders" ? "Pastas" : "Arquivos") + " · " + itemCount;
-  updateEmptyState(itemCount + visibleSubfolders);
-  const fragment = document.createDocumentFragment();
-  elements.forEach((element) => fragment.appendChild(element));
-  fileGrid.appendChild(fragment);
-  hydrateDriveThumbnails(fileGrid);
-  loadMoreBtn.style.display =
-    !virtualized && itemCount > visibleLimit ? "inline-flex" : "none";
-  loadMoreBtn.textContent = `Carregar mais (${Math.min(PAGE_SIZE, itemCount - visibleLimit)})`;
+  libraryTabBar?.render();
+  const tab = libraryTabs.active;
+  const restoreScroll = libraryPaneView?.sync(libraryTabs.visible, tab.id, (pane, state) =>
+    renderLibraryPane(pane, state, scopeGrid), { preserve: preservePanes });
+  const pane = libraryPaneView?.get(tab.id);
+  const contentFiles = pane?.files || getContentFiles(tab);
+  if (!lightbox.classList.contains("active"))
+    lightboxFiles = tab.viewMode === "folders" ? [] : contentFiles;
+  updateLibraryWorkspaceHeader(contentFiles.length);
+  setActiveFilterChip(tab.contentScope);
+  setViewButtonState(tab.viewMode);
+  sortSelect.value = tab.sort;
+  $("viewDensity").classList.toggle("active", tab.compact);
+  $("viewSelect").classList.toggle("active", tab.selectMode);
+  $("libraryBack").disabled = !tab.back.length;
+  $("libraryForward").disabled = !tab.forward.length;
+  updateBulkBar();
   updateContextualActions();
   updateViewA11y();
+  restoreScroll?.();
+}
+
+function renderLibraryPane(pane, tab, scopeGrid) {
+  const visibleSubfolders = renderFolderChildrenSection(pane, tab);
+  const fileGrid = pane.grid;
+  applyGridAppearance(fileGrid, tab, scopeGrid);
+  fileGrid.replaceChildren();
+  fileGrid.className = getGridClassName(tab);
+  pane.dispose = null;
+  pane.files = getContentFiles(tab);
+
+  const isFoldersView = tab.viewMode === "folders";
+  const items = isFoldersView
+    ? getFolderChildren(tab.folderId).filter(folderMatchesSearch) : pane.files;
+  const renderCard = isFoldersView
+    ? (folder) => makeFolderCard(folder, countFilesInFolder(folder.id))
+    : (file) => makeFileCard(file, tab);
+  if (items.length > 180 && tab.viewMode === "grid" && fileGrid.dataset.layout === "grid") {
+    pane.dispose = mountVirtualCatalog(fileGrid, items, renderCard, hydrateDriveThumbnails);
+  }
+  if (!pane.dispose) {
+    const visibleItems = items.slice(0, tab.visibleLimit);
+    const timeline = tab.viewMode === "timeline" ||
+      (tab.viewMode === "grid" && fileGrid.dataset.layout === "timeline");
+    const elements = [];
+    if (timeline) renderTimelineItems(visibleItems, elements, renderCard);
+    else visibleItems.forEach((item) => elements.push(renderCard(item)));
+    fileGrid.append(...elements);
+    hydrateDriveThumbnails(fileGrid);
+  }
+  const remaining = items.length - tab.visibleLimit;
+  pane.heading.hidden = items.length === 0;
+  pane.heading.textContent = (isFoldersView ? "Pastas" : "Arquivos") + " · " + items.length;
+  updateEmptyState(pane, tab, items.length + visibleSubfolders);
+  pane.more.style.display = !pane.dispose && remaining > 0 ? "inline-flex" : "none";
+  if (remaining > 0) pane.more.textContent = "Carregar mais (" + Math.min(PAGE_SIZE, remaining) + ")";
 }
 
 function renderDashboardVisibility() {
-  if (!dashboard) return;
-  dashboard.hidden = navState.section !== "home";
+  if (dashboard) dashboard.hidden = navState.section !== "home";
 }
 
-function getGridClassName() {
+function getGridClassName(tab) {
   return [
-    "grid",
-    navState.viewMode === "list" ? "list-view" : "",
-    navState.viewMode === "gallery" ? "gallery-view" : "",
-    navState.viewMode === "timeline" ? "timeline-view" : "",
-    isCompactView ? "compact-view" : "",
-    isSelectMode ? "select-mode" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+    "grid catalog-grid",
+    tab.viewMode === "list" ? "list-view" : "",
+    tab.viewMode === "gallery" ? "gallery-view" : "",
+    tab.viewMode === "timeline" ? "timeline-view" : "",
+    tab.compact ? "compact-view" : "",
+    tab.selectMode ? "select-mode" : "",
+  ].filter(Boolean).join(" ");
 }
 
-function renderFileItems() {
-  const contentFiles = getContentFiles();
-  lightboxFiles = contentFiles;
-  return contentFiles.map(makeFileCard);
-}
-
-function renderTimelineViewItems(list = getContentFiles()) {
-  const items = [];
-  renderTimelineItems(list, items);
-  return items;
-}
-
-function renderFolderItems() {
-  return getFolderChildren(navState.folderId)
-    .filter(folderMatchesSearch)
-    .map((folder) => makeFolderCard(folder, countFilesInFolder(folder.id)));
-}
-
-function getContentFiles() {
-  const strategy =
-    CONTENT_STRATEGIES[navState.contentScope] || CONTENT_STRATEGIES.all;
-  return strategy();
-}
-
-function getFilesForCurrentFolder() {
-  if (navState.folderId === ROOT_ID) return files.filter(isActiveFile);
-  return files.filter(
-    (file) => file.folderId === navState.folderId && isActiveFile(file),
-  );
+function getContentFiles(tab) {
+  const strategy = CONTENT_STRATEGIES[tab.contentScope];
+  const candidates = strategy ? strategy() : tab.folderId === ROOT_ID
+    ? files.filter(isActiveFile) : activeFilesByFolder.get(tab.folderId) || [];
+  const content = sortFiles(applyFilter(candidates, tab), tab.sort);
+  return tab.contentScope === "recent" ? content.slice(0, 30) : content;
 }
 
 function isActiveFile(file) {
   return !file.deletedAt;
 }
 
-function updateEmptyState(itemCount) {
-  emptyState.style.display = itemCount === 0 ? "flex" : "none";
+function updateEmptyState(pane, tab, itemCount) {
+  pane.empty.style.display = itemCount === 0 ? "flex" : "none";
+  if (itemCount) return;
   const modeMessages = {
     folders: [
       "Sem pastas aqui",
@@ -2816,8 +2814,8 @@ function updateEmptyState(itemCount) {
       "Use prioridade importante ou critica para destacar arquivos.",
     ],
   };
-  const [title, sub] = modeMessages[navState.viewMode] ||
-    scopeMessages[navState.contentScope] || [
+  const [title, sub] = modeMessages[tab.viewMode] ||
+    scopeMessages[tab.contentScope] || [
       "Cofre vazio",
       "Adicione arquivos para começar a organizar seu acervo.",
     ];
@@ -2827,17 +2825,13 @@ function updateEmptyState(itemCount) {
     Object.values(advancedFilters).some(Boolean) ||
     activeAccountView !== "all" ||
     minimumRating > 0;
-  emptyTitle.textContent = filtered ? "Nenhum resultado encontrado" : title;
-  emptySub.textContent = filtered
+  pane.emptyTitle.textContent = filtered ? "Nenhum resultado encontrado" : title;
+  pane.emptySub.textContent = filtered
     ? "Tente outro termo, altere a conta ou limpe os filtros."
     : sub;
-  emptyState.querySelector(".empty-icon").innerHTML = icon("FolderOpen");
-  $("clearSearchFilters").hidden = !filtered;
-  emptyState
-    .querySelectorAll("[data-upload], #emptyNewFolderBtn")
-    .forEach(
-      (el) => (el.hidden = filtered || navState.contentScope === "trash"),
-    );
+  pane.emptyActions.querySelector("[data-library-clear]").hidden = !filtered;
+  pane.emptyActions.querySelectorAll("[data-upload], [data-library-create]")
+    .forEach((el) => (el.hidden = filtered || tab.contentScope === "trash"));
 }
 
 function updateContextualActions() {
@@ -2850,7 +2844,7 @@ function updateContextualActions() {
     navState.folderId === ROOT_ID || !getMangaPages(navState.folderId).length;
 }
 
-function renderTimelineItems(list, items) {
+function renderTimelineItems(list, items, renderCard) {
   let lastKey = "";
   list.forEach((file) => {
     const key = monthKey(file);
@@ -2861,7 +2855,7 @@ function renderTimelineItems(list, items) {
       items.push(header);
       lastKey = key;
     }
-    items.push(makeFileCard(file));
+    items.push(renderCard(file));
   });
 }
 
@@ -2888,24 +2882,24 @@ function countFilesInFolder(folderId) {
   return descendantFileCountByFolder.get(folderId) || 0;
 }
 
-function applyFilter(list) {
-  const folder = getFolder(navState.folderId);
+function applyFilter(list, tab) {
+  const folder = getFolder(tab.folderId);
   const linkedOverride =
-    includeLinkedAccounts && folderAccounts(folder || {}).length > 1;
+    tab.includeLinkedAccounts && folderAccounts(folder || {}).length > 1;
   let result = list.filter((file) =>
     linkedOverride && file.folderId === folder?.id
       ? folderAccounts(folder).includes(recordAccountSlot(file))
       : matchesAccountView(file),
   );
-  if (linkedAccountFilter !== "all" && folderAccounts(folder || {}).length > 1)
-    result = result.filter((f) => recordAccountSlot(f) === linkedAccountFilter);
+  if (tab.linkedAccountFilter !== "all" && folderAccounts(folder || {}).length > 1)
+    result = result.filter((f) => recordAccountSlot(f) === tab.linkedAccountFilter);
   if (minimumRating) result = result.filter((f) => f.rating >= minimumRating);
-  if (navState.viewMode === "gallery" || navState.contentScope === "media")
+  if (tab.viewMode === "gallery" || tab.contentScope === "media")
     result = result.filter(
       (f) => f.fileType === "image" || f.fileType === "video",
     );
-  if (["image", "video", "document"].includes(navState.contentScope)) {
-    result = result.filter((f) => f.fileType === navState.contentScope);
+  if (["image", "video", "document"].includes(tab.contentScope)) {
+    result = result.filter((f) => f.fileType === tab.contentScope);
   }
   result = result.filter(matchesAdvancedFilters);
   return result.filter(fileMatchesSearch);
@@ -2942,19 +2936,19 @@ function isDuplicateFile(file) {
   return !!file && duplicateFileIds.has(file.id);
 }
 
-function sortFiles(list) {
+function sortFiles(list, sort) {
   return [...list].sort((a, b) => {
-    if (currentSort === "rating")
+    if (sort === "rating")
       return (
         (b.rating || 0) - (a.rating || 0) ||
         dateValue(b.createdAt) - dateValue(a.createdAt)
       );
-    if (currentSort === "oldest")
+    if (sort === "oldest")
       return dateValue(a.createdAt) - dateValue(b.createdAt);
-    if (currentSort === "name")
+    if (sort === "name")
       return (a.name || "").localeCompare(b.name || "", "pt-BR");
-    if (currentSort === "size") return (b.size || 0) - (a.size || 0);
-    if (currentSort === "type")
+    if (sort === "size") return (b.size || 0) - (a.size || 0);
+    if (sort === "type")
       return (a.fileType || "").localeCompare(b.fileType || "");
     return dateValue(b.createdAt) - dateValue(a.createdAt);
   });
@@ -3045,7 +3039,7 @@ function toggleSearchTag(key, options = {}) {
   else activeSearchTags.add(cleanKey);
   openFilesSection({ render: false, refreshNavigation: false });
   setViewButtonState(navState.viewMode);
-  visibleLimit = PAGE_SIZE;
+  libraryTabs.active.visibleLimit = PAGE_SIZE;
   renderTagSearchOptions();
   renderGrid();
 }
@@ -3307,7 +3301,7 @@ async function clearLocalSearchIndex() {
 }
 
 // ??? File Card ????????????????????????????????????????????
-function makeFileCard(file) {
+function makeFileCard(file, tab = libraryTabs.active) {
   const card = document.createElement("div");
   const typeLabel =
     { image: "IMG", video: "VID", document: "DOC" }[file.fileType] || "FILE";
@@ -3321,7 +3315,7 @@ function makeFileCard(file) {
       ? " is-priority"
       : "") +
     (isDuplicateFile(file) ? " is-duplicate" : "") +
-    (selectedIds.has(file.id) ? " selected" : "") +
+    (tab.selectedIds.has(file.id) ? " selected" : "") +
     (isMedia ? ` media-${mediaLayout.orientation}` : "");
 
   let thumbHtml = "";
@@ -3349,7 +3343,7 @@ function makeFileCard(file) {
   const favClass = file.favorite ? "fav-btn active" : "fav-btn";
   const favTitle = file.favorite ? "Remover dos favoritos" : "Favoritar";
   const tags = normalizeTagEntries(file.tags);
-  const isTrash = navState.contentScope === "trash" || file.deletedAt;
+  const isTrash = tab.contentScope === "trash" || file.deletedAt;
   const priorityLabel =
     { important: "Importante", critical: "Muito importante" }[file.priority] ||
     "";
@@ -3369,7 +3363,7 @@ function makeFileCard(file) {
       <span class="account-badge file-account-badge" style="--account-color:${/^#[\da-f]{6}$/i.test(accountIdentities[recordAccountSlot(file)]?.color) ? accountIdentities[recordAccountSlot(file)].color : "var(--accent)"}">${esc(accountBadge(file))}</span>
       <button class="${favClass}" title="${favTitle}" aria-label="${favTitle}" aria-pressed="${!!file.favorite}">${icon("Star")}</button>
       ${isMedia && !isTrash ? `<button type="button" class="hall-pin-btn" aria-label="Fixar ou editar destaque" aria-pressed="${!!pinFor(file, activeAccountView)}" title="Fixar ou editar destaque">${icon("Pin")}</button>` : ""}
-      <button type="button" class="select-checkbox" aria-label="Selecionar ${esc(file.name)}" aria-pressed="${selectedIds.has(file.id)}"><span class="chk">${icon(selectedIds.has(file.id) ? "Check" : "Square")}</span></button>
+      <button type="button" class="select-checkbox" aria-label="Selecionar ${esc(file.name)}" aria-pressed="${tab.selectedIds.has(file.id)}"><span class="chk">${icon(tab.selectedIds.has(file.id) ? "Check" : "Square")}</span></button>
     </div>`;
 
   card.innerHTML = `
@@ -3514,7 +3508,7 @@ function makeFileCard(file) {
   };
 
   card.onclick = () => {
-    if (isSelectMode) {
+    if (tab.selectMode) {
       toggleSelect(file.id);
       return;
     }
@@ -3527,21 +3521,14 @@ function makeFileCard(file) {
   };
   card.draggable = !isTrash;
   card.addEventListener("dragstart", (e) => {
-    const ids = selectedIds.has(file.id) ? [...selectedIds] : [file.id];
-    e.dataTransfer.setData("application/x-vault-file-ids", JSON.stringify(ids));
+    const ids = tab.selectedIds.has(file.id) ? [...tab.selectedIds] : [file.id];
+    libraryPaneView?.startDrag(card);
+    e.dataTransfer.setData(FILE_DRAG_TYPE, JSON.stringify(ids));
     e.dataTransfer.setData("text/plain", file.id);
     e.dataTransfer.effectAllowed = "move";
     card.classList.add("is-dragging");
     document.body.classList.add("dragging-library-files");
     document.body.dataset.dragCount = String(ids.length);
-  });
-  card.addEventListener("dragend", () => {
-    card.classList.remove("is-dragging");
-    document.body.classList.remove("dragging-library-files");
-    delete document.body.dataset.dragCount;
-    document
-      .querySelectorAll(".drop-target")
-      .forEach((target) => target.classList.remove("drop-target"));
   });
 
   const mediaEl = card.querySelector(".file-thumb img, .file-thumb video");
@@ -3590,7 +3577,7 @@ function makeFileCard(file) {
 }
 
 function positionActionMenu(menu) {
-  const bounds = $("content").getBoundingClientRect();
+  const bounds = (menu.closest(".is-split .library-pane") || $("content")).getBoundingClientRect();
   const anchor = menu.parentElement.getBoundingClientRect();
   // Leave room for the gap beside the button and the edge of the scroll area.
   const margin = 8;
@@ -3606,7 +3593,7 @@ function positionActionMenu(menu) {
 }
 
 window.addEventListener("resize", () => {
-  const menu = fileGrid.querySelector(".file-action-menu.active");
+  const menu = document.querySelector(".file-action-menu.active");
   if (menu) positionActionMenu(menu);
 });
 
@@ -3980,7 +3967,7 @@ function makeFolderCard(folder, count) {
     };
   });
   card.onclick = () => navigateFolder(folder.id);
-  attachFolderDrop(card, folder.id);
+  attachFolderInteractions(card, folder.id);
   return card;
 }
 
@@ -4174,6 +4161,11 @@ coverModal.onclick = (e) => {
   if (e.target === coverModal) closeFolderCoverPicker();
 };
 folderActionsClose.onclick = closeFolderActionsModal;
+$("folderActionNewTab").onclick = () => {
+  const folder = folderForActions;
+  closeFolderActionsModal();
+  if (folder) openDirectoryTab(folder.id);
+};
 folderActionPin.onclick = () => {
   const folder = folderForActions;
   closeFolderActionsModal();
@@ -4202,84 +4194,124 @@ folderActionDelete.onclick = async () => {
 folderActionsModal.onclick = (e) => {
   if (e.target === folderActionsModal) closeFolderActionsModal();
 };
+function isLibraryItemDrag(event) {
+  return [...(event.dataTransfer?.types || [])].some((type) =>
+    type === FILE_DRAG_TYPE || type === FOLDER_DRAG_TYPE,
+  );
+}
+
+function attachFolderInteractions(el, folderId) {
+  const openMenu = (event) => {
+    const folder = getFolder(folderId);
+    if (!folder) return;
+    event.preventDefault();
+    openFolderActionsModal(folder);
+  };
+  el.addEventListener("contextmenu", openMenu);
+  el.addEventListener("keydown", (event) => {
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) openMenu(event);
+  });
+  el.draggable = true;
+  el.addEventListener("dragstart", (event) => {
+    if (!event.dataTransfer) return;
+    event.dataTransfer.setData(FOLDER_DRAG_TYPE, folderId);
+    event.dataTransfer.effectAllowed = "move";
+    el.classList.add("is-dragging");
+    document.body.classList.add("dragging-library-files");
+    document.body.dataset.dragCount = "1";
+    libraryPaneView?.startDrag(el);
+  });
+  attachFolderDrop(el, folderId);
+}
+
 function attachFolderDrop(el, folderId) {
-  const acceptsVaultFiles = (event) =>
-    [...(event.dataTransfer?.types || [])].includes(
-      "application/x-vault-file-ids",
-    );
-  el.addEventListener("dragover", (e) => {
-    if (!acceptsVaultFiles(e)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    e.dataTransfer.dropEffect = "move";
+  el.addEventListener("dragover", (event) => {
+    if (!isLibraryItemDrag(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = "move";
     el.classList.add("drop-target");
   });
-  el.addEventListener("dragleave", (e) => {
-    if (!el.contains(e.relatedTarget)) el.classList.remove("drop-target");
+  el.addEventListener("dragleave", (event) => {
+    if (!el.contains(event.relatedTarget)) el.classList.remove("drop-target");
   });
-  el.addEventListener("drop", async (e) => {
-    if (!acceptsVaultFiles(e)) return;
-    e.preventDefault();
-    e.stopPropagation();
+  el.addEventListener("drop", (event) => {
+    if (!isLibraryItemDrag(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
     el.classList.remove("drop-target");
-    let ids = [];
-    try {
-      ids = JSON.parse(
-        e.dataTransfer.getData("application/x-vault-file-ids") || "[]",
-      );
-    } catch {}
-    if (!ids.length) {
-      const fallbackId = e.dataTransfer.getData("text/plain");
-      if (fallbackId) ids = [fallbackId];
-    }
-    await moveFilesByDrag(ids, folderId);
+    receiveLibraryDrop(event, normalizeFolderId(folderId));
   });
 }
 
-async function moveFilesByDrag(ids, targetFolderId) {
-  const uniqueIds = [...new Set(ids)].filter(Boolean);
-  if (!uniqueIds.length) return;
-  const normalizedTarget = targetFolderId || null;
-  let moved = 0;
-  let failed = 0;
-  for (const id of uniqueIds) {
-    const file = fileById.get(id);
-    if (!file || file.deletedAt) continue;
-    if ((file.folderId || null) === normalizedTarget) continue;
+function dropOnLibraryTab(event, id) {
+  const tab = libraryTabs.find(id);
+  if (tab) receiveLibraryDrop(event, tab.folderId);
+}
+
+function queueLibraryMutation(work) {
+  const run = () => navigator.locks
+    ? navigator.locks.request("vault-library-move", work)
+    : work();
+  const job = libraryMoveQueue.then(run);
+  libraryMoveQueue = job.then(() => undefined, () => undefined);
+  return job;
+}
+
+function receiveLibraryDrop(event, folderId) {
+  if (!isLibraryFolderAvailable(folderId)) {
+    showToast("A pasta de destino não está disponível.", "error");
+    return;
+  }
+  const folder = [...event.dataTransfer.types].includes(FOLDER_DRAG_TYPE)
+    ? event.dataTransfer.getData(FOLDER_DRAG_TYPE)
+    : "";
+  let payload = { kind: "folder", ids: [folder] };
+  if (!folder) {
     try {
-      await moveStoredFileTo(file, normalizedTarget);
-      await updateDoc(doc(db, "vault_files", id), {
-        folderId: normalizedTarget,
-      });
-      file.folderId = normalizedTarget;
-      moved += 1;
-    } catch (error) {
-      console.warn(`Falha ao mover ${file.name}`, error);
-      failed += 1;
+      const ids = JSON.parse(event.dataTransfer.getData(FILE_DRAG_TYPE) || "[]");
+      if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string" && id))
+        throw new Error("Identificadores inválidos");
+      const fallback = event.dataTransfer.getData("text/plain");
+      payload = { kind: "file", ids: ids.length ? ids : [fallback].filter(Boolean) };
+    } catch {
+      showToast("Não foi possível identificar os itens arrastados.", "error");
+      return;
     }
   }
+  if (!payload.ids.length) return;
+  const destination = toLocalFolderId(folderId);
+  const run = () => moveLibraryCatalogItems(db, payload, destination, createLibraryTransfer());
+  const report = async () => {
+    const { movedIds, errors } = await queueLibraryMutation(run);
+    if (!movedIds.length && !errors.length) return;
+    const count = movedIds.length === 1 ? "1 item movido" : movedIds.length + " itens movidos";
+    const heading = describeLibraryLocation(folderId).title;
+    if (movedIds.length) {
+      for (const tab of libraryTabs.tabs) {
+        if (!tab.selectedIds.size) continue;
+        for (const id of movedIds) tab.selectedIds.delete(id);
+        if (!tab.selectedIds.size) tab.selectMode = false;
+      }
+      addHistory(count + " para " + heading);
+      renderGrid();
+    }
+    if (errors.length) showToast((movedIds.length ? count + ". " : "") + errors.join(" "), "error");
+    else showToast(count + " para “" + heading + "”.", "success");
+  };
+  void report().catch((error) =>
+    showToast("Não foi possível mover os itens. " + error.message, "error"),
+  );
+}
+
+document.addEventListener("dragend", () => {
   document.body.classList.remove("dragging-library-files");
   delete document.body.dataset.dragCount;
-  if (uniqueIds.some((id) => selectedIds.has(id))) {
-    selectedIds.clear();
-    isSelectMode = false;
-    $("viewSelect").classList.remove("active");
-    updateBulkBar();
-  }
-  if (moved) {
-    const destination = normalizedTarget
-      ? getFolder(normalizedTarget)?.name || "pasta"
-      : "Raiz";
-    addHistory(`${moved} arquivo(s) movido(s) para ${destination}`);
-    renderGrid();
-    showToast(
-      `${moved} arquivo${moved === 1 ? "" : "s"} movido${moved === 1 ? "" : "s"} para “${destination}”`,
-      failed ? "error" : "success",
-    );
-  } else if (failed) {
-    showToast("Não foi possível mover os arquivos selecionados", "error");
-  }
-}
+  document.querySelectorAll(".drop-target,.is-dragging").forEach((el) =>
+    el.classList.remove("drop-target", "is-dragging"),
+  );
+  if (libraryPaneView?.endDrag()) renderGrid();
+});
 
 async function renameFolder(folder) {
   const name = await openTextDialog({
@@ -4332,31 +4364,31 @@ async function toggleFavorite(file) {
 
 // ??? Select mode ??????????????????????????????????????????
 function enterSelectMode() {
-  isSelectMode = true;
+  libraryTabs.active.selectMode = true;
   navState.viewMode = "grid";
   setViewButtonState("grid");
   $("viewSelect").classList.add("active");
   renderGrid();
 }
 function exitSelectMode() {
-  isSelectMode = false;
-  selectedIds.clear();
+  libraryTabs.active.selectMode = false;
+  libraryTabs.active.selectedIds.clear();
   $("viewSelect").classList.remove("active");
   updateBulkBar();
   renderGrid();
 }
 
 function toggleSelect(fileId) {
-  if (selectedIds.has(fileId)) selectedIds.delete(fileId);
-  else selectedIds.add(fileId);
+  if (libraryTabs.active.selectedIds.has(fileId)) libraryTabs.active.selectedIds.delete(fileId);
+  else libraryTabs.active.selectedIds.add(fileId);
   updateBulkBar();
   // Re-render only the affected card
   renderGrid();
 }
 
 function updateBulkBar() {
-  const n = selectedIds.size;
-  if (!isSelectMode) {
+  const n = libraryTabs.active.selectedIds.size;
+  if (!libraryTabs.active.selectMode) {
     bulkBar.style.display = "none";
     return;
   }
@@ -4365,16 +4397,16 @@ function updateBulkBar() {
 }
 
 function getVisibleSelectableFiles() {
-  return lightboxFiles.slice(0, visibleLimit).filter((f) => !f.deletedAt);
+  return lightboxFiles.slice(0, libraryTabs.active.visibleLimit).filter((f) => !f.deletedAt);
 }
 
 $("viewSelect").onclick = () => {
-  if (isSelectMode) exitSelectMode();
+  if (libraryTabs.active.selectMode) exitSelectMode();
   else enterSelectMode();
 };
 $("bulkCancelBtn").onclick = exitSelectMode;
 $("bulkSelectAllBtn").onclick = () => {
-  getVisibleSelectableFiles().forEach((f) => selectedIds.add(f.id));
+  getVisibleSelectableFiles().forEach((f) => libraryTabs.active.selectedIds.add(f.id));
   updateBulkBar();
   renderGrid();
 };
@@ -4382,7 +4414,7 @@ $("bulkSelectAllBtn").onclick = () => {
 $("bulkSelectMediaBtn").onclick = () => {
   getVisibleSelectableFiles()
     .filter((f) => f.fileType === "image" || f.fileType === "video")
-    .forEach((f) => selectedIds.add(f.id));
+    .forEach((f) => libraryTabs.active.selectedIds.add(f.id));
   updateBulkBar();
   renderGrid();
 };
@@ -4395,14 +4427,14 @@ $("bulkSelectMonthBtn").onclick = () => {
         d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()
       );
     })
-    .forEach((f) => selectedIds.add(f.id));
+    .forEach((f) => libraryTabs.active.selectedIds.add(f.id));
   updateBulkBar();
   renderGrid();
 };
 $("bulkDownloadBtn").onclick = async () => {
   const selected = files.filter(
     (f) =>
-      selectedIds.has(f.id) &&
+      libraryTabs.active.selectedIds.has(f.id) &&
       !f.deletedAt &&
       (f.url || isGoogleDriveRecord(f)),
   );
@@ -4417,7 +4449,7 @@ $("bulkDownloadBtn").onclick = async () => {
 };
 
 $("bulkDeleteBtn").onclick = async () => {
-  const ids = [...selectedIds];
+  const ids = [...libraryTabs.active.selectedIds];
   if (!ids.length) return;
   const confirmed = await openConfirmDialog({
     title: "Mover para lixeira",
@@ -4433,14 +4465,14 @@ $("bulkDeleteBtn").onclick = async () => {
       });
     } catch {}
   }
-  selectedIds.clear();
+  libraryTabs.active.selectedIds.clear();
   exitSelectMode();
   showToast(`${ids.length} arquivo(s) enviado(s) para a lixeira`, "success");
 };
 
 $("bulkMoveBtn").onclick = () => {
   const accountSlots = new Set(
-    files.filter((file) => selectedIds.has(file.id)).map(recordAccountSlot),
+    files.filter((file) => libraryTabs.active.selectedIds.has(file.id)).map(recordAccountSlot),
   );
   if (accountSlots.size > 1) {
     showToast("Mova em lote apenas arquivos da mesma conta", "error");
@@ -4448,25 +4480,25 @@ $("bulkMoveBtn").onclick = () => {
   }
   bulkMoveMode = true;
   fileToMove = null;
-  moveFileName.textContent = `${selectedIds.size} arquivo(s) selecionado(s)`;
+  moveFileName.textContent = `${libraryTabs.active.selectedIds.size} arquivo(s) selecionado(s)`;
   renderMoveFolderList();
   moveModal.classList.add("active");
 };
 
 $("bulkFavBtn").onclick = async () => {
-  const ids = [...selectedIds];
+  const ids = [...libraryTabs.active.selectedIds];
   for (const id of ids) {
     try {
       await updateDoc(doc(db, "vault_files", id), { favorite: true });
     } catch {}
   }
-  selectedIds.clear();
+  libraryTabs.active.selectedIds.clear();
   exitSelectMode();
   showToast(`${ids.length} arquivo(s) favoritado(s)`, "success");
 };
 
 async function bulkEditSelected() {
-  const ids = [...selectedIds];
+  const ids = [...libraryTabs.active.selectedIds];
   if (!ids.length) {
     showToast("Selecione arquivos primeiro", "error");
     return;
@@ -4790,7 +4822,7 @@ function renderMoveFolderList() {
 
 function renderMoveTree(parentId, depth, currentFolderId) {
   const sourceFiles = bulkMoveMode
-    ? files.filter((file) => selectedIds.has(file.id))
+    ? files.filter((file) => libraryTabs.active.selectedIds.has(file.id))
     : [fileToMove].filter(Boolean);
   const sourceSlot = sourceFiles.length
     ? recordAccountSlot(sourceFiles[0])
@@ -4840,7 +4872,7 @@ async function moveFileTo(targetFolderId) {
 }
 
 async function bulkMoveTo(targetFolderId) {
-  const ids = [...selectedIds];
+  const ids = [...libraryTabs.active.selectedIds];
   for (const id of ids) {
     try {
       const file = fileById.get(id);
@@ -4857,7 +4889,7 @@ async function bulkMoveTo(targetFolderId) {
   showToast(`${ids.length} arquivo(s) movido(s) para "${destName}"`, "success");
   moveModal.classList.remove("active");
   bulkMoveMode = false;
-  selectedIds.clear();
+  libraryTabs.active.selectedIds.clear();
   exitSelectMode();
 }
 
@@ -4913,7 +4945,7 @@ function openFolderCreateDialog(parentId = navState.folderId) {
   setTimeout(() => folderNameInput.focus(), 100);
 }
 
-async function moveStoredFileTo(file, targetFolderId) {
+async function moveStoredFileTo(file, targetFolderId, moveRemote) {
   const sourceSlot = recordAccountSlot(file);
   const targetFolder = targetFolderId ? getFolder(targetFolderId) : null;
   const targetSlot = targetFolder
@@ -4931,7 +4963,93 @@ async function moveStoredFileTo(file, targetFolderId) {
   const targetDriveParent = targetFolder
     ? await ensureFolderOnDrive(targetFolder, sourceSlot)
     : await driveManager.ensureRootFolder(sourceSlot);
+  if (moveRemote) return moveRemote(sourceSlot, file.driveFileId, targetDriveParent);
   await driveManager.moveFile(sourceSlot, file.driveFileId, targetDriveParent);
+}
+
+function folderMoveSlots(folder) {
+  return new Set([recordAccountSlot(folder), ...folderAccounts(folder),
+    ...Object.keys(normalizeFolder(folder).driveFolderIds)]);
+}
+
+function validateLibraryTransfer(kind, source, target) {
+  if (!target) return;
+  const slots = folderAccounts(target);
+  if (!slots.length) slots.push(recordAccountSlot(target));
+  const required = kind === "folder" ? folderMoveSlots(source) : [recordAccountSlot(source)];
+  for (const slot of required) {
+    if (!slots.includes(slot))
+      throw new Error("O destino não está vinculado à conta de origem de “" + source.name + "”.");
+  }
+}
+
+async function moveRemoteLibraryItem(slot, id, parent, logUndo, destinationListings) {
+  if (!driveManager?.isConnected(slot))
+    throw new Error("Reconecte " + slotTag(slot) + " para mover o item no Drive.");
+  const item = await driveManager.getMetadata(slot, id, "id,name,parents,trashed,capabilities(canMoveItemWithinDrive)");
+  const previousParent = item.parents?.[0];
+  if (item.trashed || item.parents?.length !== 1)
+    throw new Error("Não foi possível verificar a pasta de origem no Drive.");
+  if (previousParent === parent) return;
+  if (item.capabilities?.canMoveItemWithinDrive === false)
+    throw new Error("O Drive não permite mover “" + item.name + "”.");
+  const comparable = (name) => String(name || "").trim().normalize("NFC").toLocaleLowerCase("pt-BR");
+  const key = slot + "/" + parent;
+  if (!destinationListings.has(key)) {
+    destinationListings.set(key, await driveManager.listFolderChildren(slot, parent, { names: true }));
+  }
+  const children = destinationListings.get(key);
+  if (children.some((child) => child.id !== id && comparable(child.name) === comparable(item.name)))
+    throw new Error("Já existe um item chamado “" + item.name + "” no destino do Drive.");
+  logUndo(async () => {
+    const latest = await driveManager.getMetadata(slot, id, "id,parents");
+    if (latest.parents?.length === 1 && latest.parents[0] === previousParent) return;
+    if (latest.parents?.length !== 1 || latest.parents[0] !== parent)
+      throw new Error("A pasta do item mudou durante a transferência.");
+    await driveManager.moveFile(slot, id, previousParent, { expectedParent: parent });
+    destinationListings.delete(key);
+  });
+  await driveManager.moveFile(slot, id, parent, { expectedParent: previousParent });
+  children.push(item);
+}
+
+async function transferLibraryItem(kind, source, target, logUndo, moveRemote) {
+  validateLibraryTransfer(kind, source, target);
+  const transfer = (slot, id, parent) => moveRemote(slot, id, parent, target, logUndo);
+  if (kind === "file") {
+    await moveStoredFileTo(source, target?.id || null, transfer);
+    return;
+  }
+  const mappings = Object.entries(normalizeFolder(source).driveFolderIds)
+    .filter(([, id]) => id);
+  for (const [slot, id] of mappings) {
+    if (!isDriveAccountSlot(slot) || !driveManager?.isConnected(slot))
+      throw new Error("Conecte todas as contas vinculadas à pasta antes de movê-la.");
+    const parent = target ? await ensureFolderOnDrive(target, slot)
+      : await driveManager.ensureRootFolder(slot);
+    await transfer(slot, id, parent);
+  }
+}
+
+function createLibraryTransfer() {
+  const destinationListings = new Map();
+  const expectedParents = new Map();
+  const moveRemote = async (slot, id, parent, target, undo) => {
+    await moveRemoteLibraryItem(slot, id, parent, undo, destinationListings);
+    if (target) expectedParents.set(slot, parent);
+  };
+  return {
+    move: (kind, source, target, undo) => transferLibraryItem(kind, source, target, undo, moveRemote),
+    validate(kind, source, target) {
+      validateLibraryTransfer(kind, source, target);
+      if (!target) return;
+      const { driveFolderIds } = normalizeFolder(target);
+      for (const [slot, parent] of expectedParents) {
+        if (driveFolderIds[slot] !== parent)
+          throw new Error("O destino mudou no Drive durante a transferência.");
+      }
+    },
+  };
 }
 
 async function copyFileToAnotherAccount(file, move = false) {
@@ -6232,60 +6350,84 @@ async function deleteFolder(folderId, name) {
     });
     if (!confirmed) return;
 
-    const remoteFolders = new Map();
-    for (const id of [...affectedFolderIds].reverse()) {
-      const linkedIds = normalizeFolder(getFolder(id)).driveFolderIds;
-      for (const [slot, driveId] of Object.entries(linkedIds)) {
-        if (driveId && isDriveAccountSlot(slot))
-          remoteFolders.set(`${slot}/${driveId}`, { slot, driveId });
+    await queueLibraryMutation(async () => {
+      const liveRows = (await allRecords(db)).filter((row) => !row.removed && !row.data?.privateVault);
+      const currentFolders = new Map();
+      const children = new Map();
+      for (const row of liveRows) {
+        if (row.collection !== "vault_folders") continue;
+        const current = { ...row.data, id: row.id };
+        currentFolders.set(row.id, current);
+        const parent = normalizeFolderId(current.parentId);
+        const siblings = children.get(parent) || [];
+        siblings.push(current);
+        children.set(parent, siblings);
       }
-    }
-    const knownItems = new Set(remoteFolders.keys());
-    for (const file of affectedFiles) {
-      if (isGoogleDriveRecord(file))
-        knownItems.add(`${recordAccountSlot(file)}/${file.driveFileId}`);
-    }
-    const nonemptyMessage =
-      "A pasta tem itens no Drive que não podem ser movidos pelo catálogo. Verifique o cofre e o conteúdo da pasta antes de tentar de novo.";
-    for (const { slot, driveId } of remoteFolders.values()) {
-      if (!driveManager?.isConnected(slot))
-        throw new Error(
-          `Reconecte ${slotTag(slot)} para verificar a pasta no Drive.`,
-        );
-      const children = await driveManager.listFolderChildren(slot, driveId);
-      if (children.some(({ id }) => !knownItems.has(`${slot}/${id}`)))
-        throw new Error(nonemptyMessage);
-    }
-
-    for (const file of affectedFiles) {
-      if (fileById.get(file.id)?.folderId !== file.folderId)
+      const latest = currentFolders.get(folderId);
+      const currentIds = getDescendantFolderIds(folderId, (id) => children.get(id) || []);
+      const expectedParents = new Map(affectedFiles.map((file) => [file.id, file.folderId]));
+      const currentFiles = liveRows.filter((row) => row.collection === "vault_files" &&
+        affectedFolderIds.has(row.data.folderId),
+      ).map((row) => ({ ...row.data, id: row.id }));
+      if (!latest || latest.name !== folder.name || (latest.parentId || null) !== parentId ||
+        currentIds.length !== descendantFolderIds.length ||
+        currentIds.some((id) => !affectedFolderIds.has(id)) ||
+        currentFiles.length !== expectedParents.size ||
+        currentFiles.some((file) => expectedParents.get(file.id) !== file.folderId))
         throw new Error("O conteúdo da pasta mudou. Tente novamente.");
-      await moveStoredFileTo(file, parentId);
-      await updateDoc(doc(db, "vault_files", file.id), { folderId: parentId });
-    }
-    for (const { slot, driveId } of remoteFolders.values()) {
-      const children = await driveManager.listFolderChildren(slot, driveId);
-      if (children.length) throw new Error(nonemptyMessage);
-      await driveManager.trashFile(slot, driveId);
-    }
-    if (files.some((file) => affectedFolderIds.has(file.folderId)))
-      throw new Error("O conteúdo da pasta mudou. Tente novamente.");
-    await updateCatalogBatch(
-      db,
-      [...affectedFolderIds].map((id) => ({
-        collection: "vault_folders",
-        id,
-        removed: true,
-      })),
-    );
+
+      const remoteFolders = new Map();
+      for (const id of [...affectedFolderIds].reverse()) {
+        const linkedIds = normalizeFolder(currentFolders.get(id)).driveFolderIds;
+        for (const [slot, driveId] of Object.entries(linkedIds)) {
+          if (driveId && isDriveAccountSlot(slot))
+            remoteFolders.set(`${slot}/${driveId}`, { slot, driveId });
+        }
+      }
+      const knownItems = new Set(remoteFolders.keys());
+      for (const file of currentFiles) {
+        if (isGoogleDriveRecord(file))
+          knownItems.add(`${recordAccountSlot(file)}/${file.driveFileId}`);
+      }
+      const nonemptyMessage =
+        "A pasta tem itens no Drive que não podem ser movidos pelo catálogo. Verifique o cofre e o conteúdo da pasta antes de tentar de novo.";
+      for (const { slot, driveId } of remoteFolders.values()) {
+        if (!driveManager?.isConnected(slot))
+          throw new Error(
+            `Reconecte ${slotTag(slot)} para verificar a pasta no Drive.`,
+          );
+        const children = await driveManager.listFolderChildren(slot, driveId);
+        if (children.some(({ id }) => !knownItems.has(`${slot}/${id}`)))
+          throw new Error(nonemptyMessage);
+      }
+
+      for (const file of currentFiles) {
+        if (fileById.get(file.id)?.folderId !== file.folderId)
+          throw new Error("O conteúdo da pasta mudou. Tente novamente.");
+        await moveStoredFileTo(file, parentId);
+        await updateDoc(doc(db, "vault_files", file.id), { folderId: parentId });
+      }
+      for (const { slot, driveId } of remoteFolders.values()) {
+        const children = await driveManager.listFolderChildren(slot, driveId);
+        if (children.length) throw new Error(nonemptyMessage);
+        await driveManager.trashFile(slot, driveId);
+      }
+      if (files.some((file) => affectedFolderIds.has(file.folderId)))
+        throw new Error("O conteúdo da pasta mudou. Tente novamente.");
+      await updateCatalogBatch(
+        db,
+        [...affectedFolderIds].map((id) => ({
+          collection: "vault_folders",
+          id,
+          removed: true,
+        })),
+      );
+    });
   } catch (error) {
     showToast(error.message, "error");
     return;
   } finally {
     folderDeletionInProgress = false;
-  }
-  if (navState.folderId === folderId) {
-    dispatchNavigation("open", { folderId: parentId || ROOT_ID });
   }
   showToast("Pasta excluida", "success");
   addHistory(`Pasta excluida: ${name}`);
@@ -6906,23 +7048,21 @@ document.onkeydown = (e) => {
     openFolderCreateDialog(navState.folderId);
     return;
   }
-  if (
-    e.altKey &&
-    !primaryModifier &&
-    !e.shiftKey &&
-    e.key === "ArrowLeft" &&
-    navState.section === "files"
-  ) {
-    e.preventDefault();
-    if (navState.folderId === ROOT_ID) openHomeSection();
-    else dispatchNavigation("up");
+  if (e.defaultPrevented || e.isComposing ||
+    e.target.closest?.("input, textarea, select, [contenteditable]:not([contenteditable=false]), [role=textbox]"))
     return;
+  if (navState.section === "files" && !blockingOverlay &&
+    configModal.style.display !== "flex" && !mainEl.inert &&
+    !e.target.closest?.(".topbar-panel:not([hidden])")) {
+    const command = libraryTabShortcut(e);
+    if (command) {
+      e.preventDefault();
+      if (e.repeat) return;
+      if (command === "back" || command === "forward") travelLibraryTab(command);
+      else changeLibraryTab(command, null, { focus: true });
+      return;
+    }
   }
-  if (
-    e.defaultPrevented ||
-    e.target.closest("input, textarea, select, [contenteditable=true]")
-  )
-    return;
   if (
     lightbox.classList.contains("active") &&
     !document.querySelector(".modal-overlay.active") &&
@@ -7083,9 +7223,9 @@ function getMangaPages(folderId) {
         isActiveFile(file) &&
         file.fileType === "image" &&
         (matchesAccountView(file) ||
-          (includeLinkedAccounts && folderId === navState.folderId)) &&
-        (linkedAccountFilter === "all" ||
-          recordAccountSlot(file) === linkedAccountFilter) &&
+          (libraryTabs.active.includeLinkedAccounts && folderId === navState.folderId)) &&
+        (libraryTabs.active.linkedAccountFilter === "all" ||
+          recordAccountSlot(file) === libraryTabs.active.linkedAccountFilter) &&
         (file.folderId || null) === firestoreFolderId,
     )
     .sort(comparePageFiles);
@@ -7973,7 +8113,9 @@ async function uploadOneFile(
 function isInternalLibraryDrag(event) {
   return [...(event.dataTransfer?.types || [])].some((type) =>
     [
-      "application/x-vault-file-ids",
+      FILE_DRAG_TYPE,
+      FOLDER_DRAG_TYPE,
+      "application/x-vault-library-tab",
       "application/x-vault-pin",
       "application/x-vault-hall-block",
     ].includes(type),
@@ -8022,10 +8164,10 @@ function setViewMode(mode) {
   if (mangaReader.classList.contains("active")) closeMangaReader();
   if (navState.section !== "files") openFilesSection({ render: false });
   navState.viewMode = mode;
-  visibleLimit = PAGE_SIZE;
-  if (isSelectMode) {
-    isSelectMode = false;
-    selectedIds.clear();
+  libraryTabs.active.visibleLimit = PAGE_SIZE;
+  if (libraryTabs.active.selectMode) {
+    libraryTabs.active.selectMode = false;
+    libraryTabs.active.selectedIds.clear();
     $("viewSelect").classList.remove("active");
     updateBulkBar();
   }
@@ -8082,9 +8224,9 @@ function setContentFilter(filterKey) {
   sidebar.classList.remove("mobile-open");
   if (navState.viewMode === "folders" || navState.viewMode === "timeline")
     navState.viewMode = "grid";
-  visibleLimit = PAGE_SIZE;
-  isSelectMode = false;
-  selectedIds.clear();
+  libraryTabs.active.visibleLimit = PAGE_SIZE;
+  libraryTabs.active.selectMode = false;
+  libraryTabs.active.selectedIds.clear();
   $("viewSelect").classList.remove("active");
   setViewButtonState(navState.viewMode);
   updateBulkBar();
@@ -8106,14 +8248,14 @@ $("dashboardTimelineBtn").onclick = () => {
   });
 };
 $("viewDensity").onclick = () => {
-  isCompactView = !isCompactView;
-  $("viewDensity").classList.toggle("active", isCompactView);
+  libraryTabs.active.compact = !libraryTabs.active.compact;
   renderGrid();
+  persistNavigationMemory();
 };
 
 searchInput.oninput = () => {
   currentSearch = normalizeSearchText(searchInput.value.trim());
-  visibleLimit = PAGE_SIZE;
+  libraryTabs.active.visibleLimit = PAGE_SIZE;
   openFilesSection({ render: false, refreshNavigation: false });
   clearTimeout(searchRenderTimer);
   searchRenderTimer = setTimeout(() => {
@@ -8143,45 +8285,16 @@ searchInput.addEventListener("keydown", (event) => {
   searchInput.blur();
 });
 sortSelect.onchange = () => {
-  currentSort = sortSelect.value;
-  visibleLimit = PAGE_SIZE;
+  libraryTabs.active.sort = sortSelect.value;
+  libraryTabs.active.visibleLimit = PAGE_SIZE;
   renderGrid();
+  persistNavigationMemory();
 };
 qualitySelect.onchange = () => {
   thumbQuality = qualitySelect.value;
   localStorage.setItem("vault_thumb_quality", thumbQuality);
   renderGrid();
 };
-loadMoreBtn.onclick = () => {
-  visibleLimit += PAGE_SIZE;
-  renderGrid();
-};
-
-function setupProgressiveLoading() {
-  if (!("IntersectionObserver" in window) || loadMoreObserver) return;
-  loadMoreObserver = new IntersectionObserver(
-    (entries) => {
-      const entry = entries[0];
-      if (
-        !entry?.isIntersecting ||
-        navState.section !== "files" ||
-        loadMoreBtn.style.display === "none" ||
-        loadMoreBtn.dataset.loading === "true"
-      )
-        return;
-      loadMoreBtn.dataset.loading = "true";
-      requestAnimationFrame(() => {
-        visibleLimit += PAGE_SIZE;
-        renderGrid();
-        delete loadMoreBtn.dataset.loading;
-      });
-    },
-    { rootMargin: "500px 0px" },
-  );
-  loadMoreObserver.observe(loadMoreBtn);
-}
-setupProgressiveLoading();
-
 // ??? Filter chips ?????????????????????????????????????????
 document.querySelectorAll(".chip").forEach((chip) => {
   chip.onclick = () => {
@@ -8194,14 +8307,14 @@ navFiles?.addEventListener("click", () => openLibraryView());
 accountViewSelect?.addEventListener("change", () => {
   closeLightbox();
   closeMangaReader();
-  includeLinkedAccounts = false;
-  linkedAccountFilter = "all";
+  libraryTabs.active.includeLinkedAccounts = false;
+  libraryTabs.active.linkedAccountFilter = "all";
   activeAccountView = accountViewSelect.value;
   localStorage.setItem("vault_drive_account_view", activeAccountView);
-  navState.folderId = ROOT_ID;
+  libraryPaneView?.capture();
+  reconcileLibraryTabs();
   navState.expandedFolders = new Set([ROOT_ID]);
-  persistNavigationMemory();
-  selectedIds.clear();
+  libraryTabs.active.selectedIds.clear();
   rebuildFolderIndexes();
   rebuildFileIndexes();
   renderAccountControls();
@@ -8406,8 +8519,9 @@ descriptionModal.onclick = (e) => {
 descriptionInput.onkeydown = (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") saveFileDescription();
 };
-$("emptyNewFolderBtn").onclick = () =>
-  openFolderCreateDialog(navState.folderId);
+filesWorkspace.addEventListener("click", (event) => {
+  if (event.target.closest("[data-library-create]")) openFolderCreateDialog(navState.folderId);
+});
 $("filterPanelToggle").onclick = () =>
   togglePanel(
     filterPanel,
@@ -8451,22 +8565,22 @@ $("closeToolsPanel").onclick = () =>
   setPanelOpen(toolsPanel, $("toolsPanelToggle"), false);
 advFolderSelect.onchange = () => {
   advancedFilters.folderId = advFolderSelect.value;
-  visibleLimit = PAGE_SIZE;
+  libraryTabs.active.visibleLimit = PAGE_SIZE;
   renderGrid();
 };
 advPrioritySelect.onchange = () => {
   advancedFilters.priority = advPrioritySelect.value;
-  visibleLimit = PAGE_SIZE;
+  libraryTabs.active.visibleLimit = PAGE_SIZE;
   renderGrid();
 };
 advDateFrom.onchange = () => {
   advancedFilters.dateFrom = advDateFrom.value;
-  visibleLimit = PAGE_SIZE;
+  libraryTabs.active.visibleLimit = PAGE_SIZE;
   renderGrid();
 };
 advDateTo.onchange = () => {
   advancedFilters.dateTo = advDateTo.value;
-  visibleLimit = PAGE_SIZE;
+  libraryTabs.active.visibleLimit = PAGE_SIZE;
   renderGrid();
 };
 $("clearAdvancedBtn").onclick = () => {
@@ -8475,7 +8589,7 @@ $("clearAdvancedBtn").onclick = () => {
   advPrioritySelect.value = "";
   advDateFrom.value = "";
   advDateTo.value = "";
-  visibleLimit = PAGE_SIZE;
+  libraryTabs.active.visibleLimit = PAGE_SIZE;
   renderGrid();
 };
 $("importUrlBtn").onclick = importFromUrl;
@@ -9754,7 +9868,8 @@ $("legacyMigrationAction").onclick = () => {
 };
 if (savedCfg?.projectId && !localStorage.getItem("vault_legacy_firebase"))
   localStorage.setItem("vault_legacy_firebase", JSON.stringify(savedCfg));
-$("clearSearchFilters").onclick = () => {
+filesWorkspace.addEventListener("click", (event) => {
+  if (!event.target.closest("[data-library-clear]")) return;
   minimumRating = 0;
   $("ratingFilter").value = "0";
   currentSearch = "";
@@ -9764,8 +9879,9 @@ $("clearSearchFilters").onclick = () => {
   activeAccountView = "all";
   accountViewSelect.value = "all";
   localStorage.setItem("vault_drive_account_view", "all");
+  reconcileLibraryTabs();
   openLibraryView({ contentScope: "all", resetAdvancedFilters: true });
-};
+});
 let muralReady;
 
 function loadMural() {
@@ -9877,8 +9993,8 @@ privateVaultUI = installPrivateVault({
   formatSize: fmtSize,
   toast: showToast,
   openSection: () => {
-    isSelectMode = false;
-    selectedIds.clear();
+    libraryTabs.active.selectMode = false;
+    libraryTabs.active.selectedIds.clear();
     updateBulkBar();
     navState.section = "vault";
     syncSectionUI();
@@ -9893,7 +10009,7 @@ $("hallPrivateBtn").onclick = () => privateVaultUI.open();
 $("hallAccountsBtn").onclick = () => openAccountsModal($("hallAccountsBtn"));
 $("ratingFilter").onchange = (event) => {
   minimumRating = Number(event.target.value);
-  visibleLimit = PAGE_SIZE;
+  libraryTabs.active.visibleLimit = PAGE_SIZE;
   renderGrid();
 };
 $("folderActionLink").onclick = () => {
@@ -9946,3 +10062,29 @@ hallUI = createHall({
 });
 installInterface();
 hydrateIcons();
+
+libraryTabBar = installLibraryTabBar($("libraryTabBar"), {
+  tabs: libraryTabs,
+  location: describeLibraryLocation,
+  command: changeLibraryTab,
+  reorder: reorderLibraryTab,
+  isItemDrag: isLibraryItemDrag,
+  drop: dropOnLibraryTab,
+});
+libraryPaneView = installLibraryPanes($("libraryPanes"), $("content"), {
+  activate: (id) => changeLibraryTab("activate", id),
+  isItemDrag: isLibraryItemDrag,
+  drop: dropOnLibraryTab,
+  location: describeLibraryLocation,
+  canGoUp: (tab) => tab.folderId !== ROOT_ID,
+  scroll: saveLibraryScroll,
+  more(tab) {
+    tab.visibleLimit += PAGE_SIZE;
+    renderGrid();
+    persistNavigationMemory();
+  },
+  navigate: (command) => dispatchNavigation(command),
+});
+$("libraryBack").onclick = () => travelLibraryTab("back");
+$("libraryForward").onclick = () => travelLibraryTab("forward");
+if (navState.section === "files") renderGrid();

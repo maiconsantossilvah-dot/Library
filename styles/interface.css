@@ -780,7 +780,7 @@ textarea:focus-visible {
   background: transparent;
   color: var(--text2);
 }
-#fileGrid[data-layout="grid"]:not(.list-view):not(.timeline-view):not(
+.catalog-grid[data-layout="grid"]:not(.list-view):not(.timeline-view):not(
     .gallery-view
   ) {
   grid-template-columns: repeat(
@@ -788,11 +788,11 @@ textarea:focus-visible {
     minmax(min(100%, var(--tile-min, 210px)), 1fr)
   );
 }
-#fileGrid[data-density="compact"],
-#fileGrid.compact-view {
+.catalog-grid[data-density="compact"],
+.catalog-grid.compact-view {
   --tile-min: 160px;
 }
-#fileGrid[data-density="wide"] {
+.catalog-grid[data-density="wide"] {
   --tile-min: 300px;
 }
 .file-media-frame,
@@ -807,10 +807,10 @@ textarea:focus-visible {
   height: auto;
   aspect-ratio: var(--thumb-ratio, 4 / 3);
 }
-#fileGrid[data-aspect="square"] {
+.catalog-grid[data-aspect="square"] {
   --thumb-ratio: 1;
 }
-#fileGrid[data-aspect="portrait"] {
+.catalog-grid[data-aspect="portrait"] {
   --thumb-ratio: 4 / 5;
 }
 .file-thumb :is(img, video) {
@@ -1379,8 +1379,8 @@ textarea:focus-visible {
   .folder-children-grid {
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
   }
-  #fileGrid[data-density="normal"],
-  #fileGrid:not([data-density]) {
+  .catalog-grid[data-density="normal"],
+  .catalog-grid:not([data-density]) {
     --tile-min: 148px;
   }
   .settings-dialog {

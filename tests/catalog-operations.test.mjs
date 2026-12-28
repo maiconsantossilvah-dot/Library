@@ -113,13 +113,14 @@ test("exclusão de pastas e esvaziamento da lixeira pelo catálogo", async (t) =
     }
     assert.fail("A interface não atingiu o estado esperado.");
   };
-  const removeFolder = async (name, message) => {
+  const removeFolder = async (name, message, beforeConfirm) => {
     const button = () =>
       [...document.querySelectorAll(".folder-item")]
         .find((row) => row.querySelector(".folder-name")?.textContent === name)
         ?.querySelector(".folder-delete");
     await waitFor(button);
     button().click();
+    await beforeConfirm?.();
     document.getElementById("confirmModalConfirm").click();
     await waitFor(() =>
       message.test(document.getElementById("toast").textContent),
@@ -129,6 +130,16 @@ test("exclusão de pastas e esvaziamento da lixeira pelo catálogo", async (t) =
   await removeFolder("private", /itens no Drive/);
   assert.deepEqual(actions, []);
   assert.equal((await vault.list())[0].data.driveFileId, "private-file");
+
+  const addedDuringConfirmation = store.doc(db, "vault_files", "just-moved");
+  await removeFolder("public", /conteúdo da pasta mudou/, () =>
+    store.setDoc(addedDuringConfirmation, {
+      name: "just-moved",
+      folderId: "public",
+    }),
+  );
+  assert.deepEqual(actions, []);
+  await store.deleteDoc(addedDuringConfirmation);
 
   await removeFolder("public", /Pasta excluida/);
   assert.deepEqual(actions, [

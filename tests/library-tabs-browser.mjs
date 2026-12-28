@@ -1,0 +1,465 @@
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import http from "node:http";
+import path from "node:path";
+import { chromium } from "playwright-core";
+import axe from "axe-core";
+
+const source = path.resolve(".");
+const root = process.argv.includes("--dist") ? path.resolve("dist") : source;
+const fixtures = {
+  folders: [
+    ["alpha", "Projetos", null],
+    ["bravo", "Leitura", null],
+    ["nested", "Capítulo", "bravo"],
+    ["dest", "Destino", "bravo"],
+    ["movable", "Pasta móvel", "alpha"],
+    ["restricted", "Conta secundária", "bravo", "ac2"],
+  ],
+  files: [
+    ["move", "Mover arquivo.txt", "alpha"],
+    ["conflict", "Duplicado.txt", "alpha"],
+    ["existing", "duplicado.txt", "dest"],
+    ["inside", "Dentro da pasta.txt", "movable"],
+    ...Array.from({ length: 65 }, (_, index) => [
+      "file-" + index,
+      "Referência " + index + ".txt",
+      "alpha",
+    ]),
+  ],
+};
+const server = http.createServer(async (req, res) => {
+  const { pathname } = new URL(req.url, "http://localhost");
+  if (pathname === "/seed")
+    return res.setHeader("Content-Type", "text/html").end("<!DOCTYPE html>");
+  const isFixture = pathname.startsWith("/fixture/");
+  const base = isFixture ? source : root;
+  const name = pathname.slice(isFixture ? 9 : 1) || "index.html";
+  const file = path.resolve(base, name);
+  if (!file.startsWith(base + path.sep)) return res.writeHead(403).end();
+  try {
+    const types = {
+      ".js": "text/javascript",
+      ".css": "text/css",
+      ".html": "text/html",
+      ".svg": "image/svg+xml",
+    };
+    res.setHeader(
+      "Content-Type",
+      types[path.extname(file)] || "application/octet-stream",
+    );
+    res.end(await fs.readFile(file));
+  } catch {
+    res.writeHead(404).end();
+  }
+});
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+const url = "http://127.0.0.1:" + server.address().port;
+let browser;
+
+try {
+  browser = await chromium.launch({
+    channel: process.env.CHROME_CHANNEL || "chrome",
+  });
+  const context = await browser.newContext({
+    viewport: { width: 1380, height: 900 },
+    serviceWorkers: "block",
+  });
+  await context.route(/^https?:\/\//, (route) =>
+    route
+      .request()
+      .url()
+      .startsWith(url + "/")
+      ? route.continue()
+      : route.abort(),
+  );
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.setDefaultTimeout(7000);
+  const tab = (name) => page.getByRole("tab", { name, exact: true });
+  const tabs = () => page.locator("[data-library-tablist]").getByRole("tab");
+  const current = () =>
+    page.locator('.library-tab-label[aria-selected="true"]').innerText();
+  const pane = (position = 0) =>
+    page.locator(
+      '.library-pane[data-position="' +
+        position +
+        '"]:not([hidden]):not(.is-parked)',
+    );
+  const folderIn = (name, position = 0) =>
+    pane(position).getByRole("button", { name, exact: true });
+  const fileIn = (name, position = 0) =>
+    pane(position)
+      .locator(".file-card")
+      .filter({ has: page.getByRole("button", { name, exact: true }) });
+  const menu = (name) => page.getByRole("menuitem", { name, exact: true });
+  const split = page.getByRole("button", { name: "Visualização dividida" });
+  const session = () =>
+    page.evaluate(() =>
+      JSON.parse(localStorage.getItem("vault_library_tabs_v1")),
+    );
+  const openFolderInTab = async (name) => {
+    await folderIn(name).click({ button: "right" });
+    await page
+      .getByRole("button", { name: "Abrir em nova aba", exact: true })
+      .click();
+    assert.equal(await current(), name);
+  };
+  const shortcut = (key, options = {}, selector = "body") =>
+    page.locator(selector).evaluate(
+      (target, init) =>
+        target.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            bubbles: true,
+            cancelable: true,
+            ...init,
+          }),
+        ),
+      { key, ...options },
+    );
+  const ctrl = (key, options) => shortcut(key, { ctrlKey: true, ...options });
+  async function pickUp(locator) {
+    await locator.scrollIntoViewIfNeeded();
+    const box = await locator.boundingBox();
+    assert.ok(box);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(
+      box.x + box.width / 2 + 16,
+      box.y + box.height / 2 + 5,
+      { steps: 5 },
+    );
+  }
+  async function dragOver(locator) {
+    const box = await locator.boundingBox();
+    assert.ok(box);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, {
+      steps: 8,
+    });
+    await page.mouse.move(box.x + box.width / 2 + 2, box.y + box.height / 2);
+  }
+
+  await page.goto(url + "/seed");
+  await page.evaluate(async ({ folders, files }) => {
+    const model = await import("/fixture/modules/local-store.js");
+    const db = await model.openLocalStore();
+    localStorage.setItem("vault_config_v2", "{}");
+    for (const [id, name, parentId, accountSlot] of folders)
+      await model.setDoc(model.doc(db, "vault_folders", id), {
+        name,
+        parentId,
+        accountSlot,
+      });
+    for (const [id, name, folderId] of files)
+      await model.setDoc(model.doc(db, "vault_files", id), {
+        name,
+        folderId,
+        fileType: "document",
+      });
+  }, fixtures);
+  await page.goto(url);
+  await page.locator("#navFiles").click();
+  await folderIn("Projetos").waitFor();
+  await openFolderInTab("Projetos");
+  await page.locator("#viewList").click();
+  await page.selectOption("#sortSelect", "name");
+  await page.locator("#content").evaluate((node) => {
+    node.scrollTop = 610;
+  });
+  assert.equal(
+    await page.locator("#content").evaluate((node) => node.scrollTop),
+    610,
+  );
+  await tab("Biblioteca").click();
+  await openFolderInTab("Leitura");
+  await page.evaluate(axe.source);
+  const a11y = await page.evaluate(() =>
+    window.axe.run("#libraryTabBar", {
+      runOnly: { type: "tag", values: ["wcag2a", "wcag2aa"] },
+    }),
+  );
+  assert.deepEqual(
+    a11y.violations.map(({ id, nodes }) => [
+      id,
+      nodes.map(({ target }) => target),
+    ]),
+    [],
+  );
+  await page.locator("#toolsPanelToggle").click();
+  await page.locator('[data-category="views"]').click();
+  await page.locator("#viewDensity").click();
+  assert.ok(!(await page.locator("#toolsPanel").isVisible()));
+  assert.equal(
+    await page.locator("#viewDensity").getAttribute("aria-pressed"),
+    "true",
+  );
+  await folderIn("Capítulo").click();
+  assert.equal(await current(), "Capítulo");
+  await shortcut("ArrowLeft", { altKey: true });
+  assert.equal(await current(), "Leitura");
+  await tab("Projetos").click();
+  assert.equal(await page.inputValue("#sortSelect"), "name");
+  assert.equal(
+    await page.locator("#viewList").getAttribute("aria-pressed"),
+    "true",
+  );
+  assert.equal(
+    await page.locator("#viewDensity").getAttribute("aria-pressed"),
+    "false",
+  );
+  assert.equal(
+    await page.locator("#content").evaluate((node) => node.scrollTop),
+    610,
+  );
+  await ctrl("Tab");
+  assert.equal(await current(), "Leitura");
+  await shortcut("ArrowRight", { altKey: true });
+  assert.equal(await current(), "Capítulo");
+  await ctrl("Tab", { shiftKey: true });
+  assert.equal(await current(), "Projetos");
+  await ctrl("1");
+  assert.equal(await current(), "Biblioteca");
+  await ctrl("9");
+  assert.equal(await current(), "Capítulo");
+  await shortcut("t", { ctrlKey: true }, "#searchInput");
+  assert.equal(await tabs().count(), 3);
+  await ctrl("t");
+  assert.equal(await tabs().count(), 4);
+  await ctrl("w");
+  assert.equal(await current(), "Capítulo");
+  await ctrl("T", { shiftKey: true });
+  assert.equal(await tabs().count(), 4);
+  await ctrl("w");
+
+  await tab("Projetos").click({ button: "right" });
+  await menu("Duplicar aba").click();
+  assert.equal(await tab("Projetos").count(), 2);
+  await fileIn("Mover arquivo.txt").waitFor();
+  await page
+    .locator(".library-tab.is-active")
+    .getByRole("tab")
+    .press("Control+Shift+ArrowLeft");
+  assert.deepEqual(
+    (await tabs().allTextContents()).map((name) => name.trim()),
+    ["Biblioteca", "Projetos", "Projetos", "Capítulo"],
+  );
+  const order = (await session()).tabs.map(({ id }) => id);
+  const duplicate = page.locator(".library-tab.is-active");
+  await pickUp(duplicate.getByRole("tab"));
+  const target = await tab("Capítulo").boundingBox();
+  assert.ok(target);
+  await page.mouse.move(
+    target.x + target.width * 0.85,
+    target.y + target.height / 2,
+    { steps: 12 },
+  );
+  await page.mouse.move(
+    target.x + target.width * 0.9,
+    target.y + target.height / 2,
+  );
+  await page.mouse.up();
+  assert.deepEqual(
+    (await session()).tabs.map(({ id }) => id),
+    [order[0], order[2], order[3], order[1]],
+  );
+  await page
+    .locator(".library-tab.is-active")
+    .getByRole("button", { name: "Fechar aba Projetos" })
+    .click();
+  assert.equal(await current(), "Capítulo");
+
+  const beforeReload = await session();
+  await page.reload();
+  await tab("Capítulo").waitFor();
+  await page
+    .locator("#currentFolderTitle")
+    .filter({ hasText: "Capítulo" })
+    .waitFor();
+  assert.equal((await session()).activeId, beforeReload.activeId);
+  assert.deepEqual(
+    (await session()).tabs.map(({ id }) => id),
+    beforeReload.tabs.map(({ id }) => id),
+  );
+  await page.locator("#libraryBack").click();
+  assert.equal(await current(), "Leitura");
+  await tab("Projetos").click();
+  assert.equal(await page.inputValue("#sortSelect"), "name");
+  assert.equal(
+    await page.locator("#content").evaluate((node) => node.scrollTop),
+    610,
+  );
+
+  await pickUp(fileIn("Mover arquivo.txt").locator(".file-thumb"));
+  await dragOver(tab("Leitura"));
+  await page
+    .locator('.library-tab-label[aria-selected="true"]')
+    .filter({ hasText: "Leitura" })
+    .waitFor();
+  await dragOver(
+    page
+      .locator(".library-pane:not([hidden]):not(.is-parked) .folder-card")
+      .filter({ hasText: "Destino" }),
+  );
+  await page.mouse.up();
+  await page
+    .getByText("1 item movido para “Destino”.", { exact: true })
+    .waitFor();
+  await folderIn("Destino").click();
+  await fileIn("Mover arquivo.txt").waitFor();
+  await tab("Projetos").click();
+  assert.equal(await fileIn("Mover arquivo.txt").count(), 0);
+
+  await split.click();
+  assert.equal(await page.locator(".library-pane:visible").count(), 2);
+  await fileIn("Mover arquivo.txt", 1).waitFor();
+  await page.reload();
+  await fileIn("Mover arquivo.txt", 1).waitFor();
+  assert.equal(await split.getAttribute("aria-pressed"), "true");
+  const divider = page.getByRole("separator", {
+    name: "Redimensionar painéis",
+  });
+  await divider.press("ArrowRight");
+  assert.equal(await divider.getAttribute("aria-valuenow"), "55");
+  const handle = await divider.boundingBox();
+  assert.ok(handle);
+  await page.mouse.move(
+    handle.x + handle.width / 2,
+    handle.y + handle.height / 2,
+  );
+  await page.mouse.down();
+  await page.mouse.move(handle.x + 40, handle.y + handle.height / 2, {
+    steps: 6,
+  });
+  await page.mouse.up();
+  assert.ok(Number(await divider.getAttribute("aria-valuenow")) > 55);
+  assert.deepEqual(
+    await page.evaluate(() => {
+      const ids = [...document.querySelectorAll("[id]")].map((node) => node.id);
+      return ids.filter((id, index) => ids.indexOf(id) !== index);
+    }),
+    [],
+  );
+  const from = pane(0)
+    .locator(".folder-card")
+    .filter({ hasText: "Pasta móvel" });
+  await pickUp(from.locator(".folder-card-cover"));
+  await dragOver(pane(1).locator(".library-pane-caption"));
+  await page.mouse.up();
+  await page
+    .getByText("1 item movido para “Destino”.", { exact: true })
+    .waitFor();
+  await folderIn("Pasta móvel", 1).waitFor();
+  assert.equal(await from.count(), 0);
+  await pickUp(fileIn("Duplicado.txt").locator(".file-thumb"));
+  await dragOver(pane(1).locator(".library-pane-caption"));
+  await page.mouse.up();
+  await page.getByText(/Já existe um item chamado/).waitFor();
+  await fileIn("Duplicado.txt").waitFor();
+  await folderIn("Pasta móvel", 1).click();
+  assert.equal(await current(), "Pasta móvel");
+  await pane(1)
+    .getByRole("button", { name: "Voltar no painel", exact: true })
+    .click();
+  assert.equal(await current(), "Destino");
+
+  const renameAndDelete = () =>
+    page.evaluate(async () => {
+      const model = await import("/fixture/modules/local-store.js");
+      const db = await model.openLocalStore();
+      await model.updateDoc(model.doc(db, "vault_folders", "alpha"), {
+        name: "Projetos revisados",
+      });
+      await model.deleteDoc(model.doc(db, "vault_folders", "dest"));
+    });
+  await renameAndDelete();
+  await tab("Projetos revisados").waitFor();
+  await tab("Leitura").waitFor();
+  assert.match(
+    await tab("Projetos revisados").locator("..").getAttribute("title"),
+    /Biblioteca \/ Projetos revisados/,
+  );
+  assert.equal(await tab("Destino").count(), 0);
+  await page
+    .locator(".library-pane.is-active")
+    .getByRole("button", { name: "Conta secundária", exact: true })
+    .waitFor();
+  await pickUp(fileIn("Duplicado.txt").locator(".file-thumb"));
+  await dragOver(
+    pane(1).locator(".folder-card").filter({ hasText: "Conta secundária" }),
+  );
+  await page.mouse.up();
+  await page
+    .getByText(/destino não está vinculado à conta de origem/)
+    .waitFor();
+  await split.click();
+  assert.equal(await page.locator(".library-pane:visible").count(), 1);
+
+  await tab("Projetos revisados").click({ button: "right" });
+  await menu("Duplicar aba").click();
+  await tab("Projetos revisados").first().click();
+  await split.click();
+  await fileIn("Duplicado.txt", 1).waitFor();
+  await page.evaluate(async () => {
+    const model = await import("/fixture/modules/local-store.js");
+    const db = await model.openLocalStore();
+    await model.updateDoc(model.doc(db, "vault_files", "conflict"), {
+      name: "Nome sincronizado.txt",
+    });
+  });
+  await fileIn("Nome sincronizado.txt").waitFor();
+  await fileIn("Nome sincronizado.txt", 1).waitFor();
+  await split.click();
+
+  await tab("Biblioteca").click({ button: "right" });
+  await menu("Fechar abas à direita").click();
+  assert.equal(await tabs().count(), 1);
+  const cdp = await context.newCDPSession(page);
+  const sample = async () => {
+    await cdp.send("HeapProfiler.collectGarbage");
+    const { usedSize } = await cdp.send("Runtime.getHeapUsage");
+    return {
+      heap: Math.round(usedSize / 1024),
+      cards: await page.locator(".file-card").count(),
+      panes: await page.locator(".library-pane").count(),
+    };
+  };
+  const one = await sample();
+  const milliseconds = await page.evaluate(async () => {
+    const start = performance.now();
+    const add = document.querySelector("[data-library-add]");
+    for (let i = 0; i < 49; i++) add.click();
+    await new Promise(requestAnimationFrame);
+    return Math.round(performance.now() - start);
+  });
+  assert.equal(await tabs().count(), 50);
+  const many = await sample();
+  assert.equal(many.panes, 1);
+  assert.ok(many.cards <= one.cards + 60);
+  assert.ok(many.heap - one.heap < 16 * 1024);
+  await page
+    .locator(".library-tab.is-active")
+    .getByRole("tab")
+    .click({ button: "right" });
+  await menu("Fechar outras abas").click();
+  assert.equal(await tabs().count(), 1);
+  const after = await sample();
+  assert.equal(after.panes, 1);
+  assert.ok(after.heap - one.heap < 8 * 1024);
+  await page.setViewportSize({ width: 390, height: 800 });
+  assert.ok(await page.locator("#libraryTabBar").isVisible());
+  await split.click();
+  assert.equal(await divider.getAttribute("aria-orientation"), "horizontal");
+  await split.click();
+  await ctrl("w");
+  assert.equal(await tabs().count(), 1);
+  assert.equal(await current(), "Biblioteca");
+  assert.deepEqual(errors, []);
+  console.log(JSON.stringify({ one, many, after, milliseconds }));
+  console.log(
+    "Chrome: abas, histórico, sessão, reordenação, transferências e visualização dividida aprovados.",
+  );
+} finally {
+  await browser?.close();
+  await new Promise((resolve) => server.close(resolve));
+}

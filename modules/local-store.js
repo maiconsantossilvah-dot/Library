@@ -316,41 +316,57 @@ export function clearTransfer(db, transfer) {
 }
 
 // Catalog-only compound edits commit together, including unlink and reorder.
-export async function updateCatalogBatch(db, changes) {
-  await transaction(db, "readwrite", (store) => {
-    for (const change of changes) {
-      const request = store.get(`${change.collection}/${change.id}`);
-      request.onsuccess = () => {
-        const old = request.result;
-        if (
-          !old ||
-          old.removed ||
-          old.data?.privateVault ||
-          (change.revision && old.revision !== change.revision)
-        ) {
-          store.transaction.abort();
-          return;
-        }
-        const tick = Math.max(
-          Date.now(),
-          Number(old.revision?.split(":")[0] || 0) + 1,
-        );
-        store.put({
-          ...old,
-          data: normalize(change.collection, { ...old.data, ...change.data }),
-          removed: !!change.removed,
-          dirty: true,
-          revision: `${String(tick).padStart(16, "0")}:${crypto.randomUUID()}`,
-        });
-      };
-    }
-  });
-  await notify(
-    db,
-    true,
-    changes.map((row) => row.collection),
-  );
-  scheduleSync();
+export async function updateCatalogBatch(db, changes, { validate, onCommit } = {}) {
+  let validationError;
+  try {
+    await transaction(db, "readwrite", (store) => {
+      if (validate) {
+        const all = store.getAll();
+        all.onsuccess = () => {
+          try {
+            validate(all.result);
+          } catch (error) {
+            validationError = error;
+            store.transaction.abort();
+          }
+        };
+      }
+      for (const change of changes) {
+        const request = store.get(`${change.collection}/${change.id}`);
+        request.onsuccess = () => {
+          const old = request.result;
+          if (
+            !old ||
+            old.removed ||
+            old.data?.privateVault ||
+            (change.revision && old.revision !== change.revision)
+          ) {
+            store.transaction.abort();
+            return;
+          }
+          const tick = Math.max(
+            Date.now(),
+            Number(old.revision?.split(":")[0] || 0) + 1,
+          );
+          store.put({
+            ...old,
+            data: normalize(change.collection, { ...old.data, ...change.data }),
+            removed: !!change.removed,
+            dirty: true,
+            revision: `${String(tick).padStart(16, "0")}:${crypto.randomUUID()}`,
+          });
+        };
+      }
+    });
+  } catch (error) {
+    throw validationError || error;
+  }
+  onCommit?.();
+  try {
+    await notify(db, true, changes.map((row) => row.collection));
+  } finally {
+    scheduleSync();
+  }
 }
 
 export async function completeAccountMove(db, sourceId, targetId) {
