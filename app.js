@@ -217,7 +217,6 @@ let googleClientId = "";
 let persistentAuthApiUrl = "";
 let driveManager = null;
 let currentConfig = null;
-let pendingUploadAccountSlot = "";
 const persistedDriveThumbnails = readPersistedDriveThumbnails();
 const driveThumbnailCache = new Map(
   persistedDriveThumbnails.map((entry) => [entry.id, entry.url]),
@@ -259,7 +258,9 @@ let folderToCover = null;
 let videoToCover = null;
 let folderForActions = null;
 let pendingFolderParentId = ROOT_ID;
-let activeUploads = new Map();
+const activeUploads = new Map();
+const uploadBatches = new Set();
+const failedUploadRetries = new Map();
 let lightboxFiles = [];
 let lightboxIndex = -1;
 let lightboxZoom = 1;
@@ -328,6 +329,7 @@ const accountConnectBtn = $("accountConnectBtn");
 const activityCenterBtn = $("activityCenterBtn");
 const activityCount = $("activityCount");
 const activitySummary = $("activitySummary");
+const retryUploadsBtn = $("retryUploads");
 const accountsModal = $("accountsModal");
 const accountsGrid = $("accountsGrid");
 const accountsSummary = $("accountsSummary");
@@ -7807,28 +7809,29 @@ async function handleFiles(fileList) {
     fileInput.value = "";
     return;
   }
-  pendingUploadAccountSlot = destination.accountSlot;
+  fileInput.value = "";
   let completedUploads = 0;
   const batchFingerprints = new Map();
-  await runLimitedQueue(
+  const destinationAccounts = new Map(
+    driveManager.getAccounts().map((account) => [account.slot, account]),
+  );
+  const cancelled = await runUploadBatch(
     uniqueFiles,
-    async (file) => {
+    async (file, batchSignal) => {
       const accountSlot = uploadPlan?.get(file) || destination.accountSlot;
-      let driveParentId = destination.driveParentId;
-      try {
-        if (accountSlot !== destination.accountSlot)
-          driveParentId = await ensureFolderOnDrive(uploadFolder, accountSlot);
-      } catch (error) {
-        showToast(error.message, "error");
-        return;
-      }
       if (
         await uploadOneFile(
           file,
           accountSlot,
-          driveParentId,
+          accountSlot === destination.accountSlot
+            ? destination.driveParentId
+            : null,
           destination.folderId,
-          { batchFingerprints },
+          {
+            batchFingerprints,
+            batchSignal,
+            account: destinationAccounts.get(accountSlot),
+          },
         )
       )
         completedUploads++;
@@ -7837,13 +7840,30 @@ async function handleFiles(fileList) {
       ? SMALL_UPLOAD_CONCURRENCY
       : UPLOAD_CONCURRENCY,
   );
-  pendingUploadAccountSlot = "";
-  fileInput.value = "";
   const failedUploads = uniqueFiles.length - completedUploads;
   showToast(
-    `${completedUploads} enviado(s)${failedUploads ? ` · ${failedUploads} com erro ou cancelado(s)` : ""}`,
-    failedUploads ? "error" : "success",
+    cancelled
+      ? `${completedUploads} enviado(s) · lote cancelado`
+      : `${completedUploads} enviado(s)${failedUploads ? ` · ${failedUploads} com erro ou cancelado(s)` : ""}`,
+    cancelled ? undefined : failedUploads ? "error" : "success",
   );
+}
+
+async function runUploadBatch(items, worker, concurrency) {
+  const controller = new AbortController();
+  uploadBatches.add(controller);
+  try {
+    await runLimitedQueue(
+      items,
+      (item) => {
+        if (!controller.signal.aborted) return worker(item, controller.signal);
+      },
+      concurrency,
+    );
+    return controller.signal.aborted;
+  } finally {
+    uploadBatches.delete(controller);
+  }
 }
 
 async function chooseAccountSlot(title = "Escolher conta do Drive") {
@@ -8001,28 +8021,31 @@ function scheduleUploadItemRemoval(itemEl, delay = 2200) {
 function updateActivityCenter() {
   if (!uploadList) return;
   const items = [...uploadList.querySelectorAll(".upload-item")];
-  const active = items.filter(
-    (item) => !["complete", "error", "cancelled"].includes(item.dataset.status),
-  ).length;
+  const active = items.filter((item) => item.dataset.status === "active").length;
+  const paused = items.filter((item) => item.dataset.status === "paused").length;
   const errors = items.filter(
     (item) =>
       item.dataset.status === "error" ||
       item.classList.contains("upload-error"),
   ).length;
-  const pending = active + errors;
+  const pending = active + paused + errors;
   activityCount.textContent = String(pending);
   activityCount.hidden = pending === 0;
-  activitySummary.textContent = active
-    ? `${active} em andamento${errors ? ` · ${errors} com erro` : ""}`
-    : errors
-      ? `${errors} precisam de atenção`
-      : items.length
-        ? `${items.length} concluída(s)`
-        : "Nenhuma atividade";
+  const summary = [
+    active && `${active} em andamento`,
+    paused && `${paused} aguardando conexão`,
+    errors && `${errors} com erro`,
+  ].filter(Boolean);
+  activitySummary.textContent = summary.length
+    ? summary.join(" · ")
+    : items.length
+      ? `${items.length} concluída(s)`
+      : "Nenhuma atividade";
+  retryUploadsBtn.hidden = !failedUploadRetries.size;
 }
 
 function setActivityCenterOpen(open) {
-  uploadPanel.style.display = open ? "block" : "none";
+  uploadPanel.style.display = open ? "flex" : "none";
   activityCenterBtn?.setAttribute("aria-expanded", String(open));
 }
 
@@ -8032,12 +8055,58 @@ function markActivityError(item) {
   setActivityCenterOpen(true);
 }
 
+function isRetryableUploadError(error) {
+  return (
+    error instanceof TypeError ||
+    error?.cause instanceof TypeError ||
+    ["upload_network", "upload_session_expired"].includes(error?.code) ||
+    error?.status === 429 ||
+    error?.status >= 500
+  );
+}
+
+async function waitForUploadConnection(signal, onWaiting, delay = 0) {
+  signal.throwIfAborted();
+  const wait = (milliseconds) => new Promise((resolve, reject) => {
+    const cleanup = () => {
+      clearTimeout(timer);
+      window.removeEventListener("online", resume);
+      signal.removeEventListener("abort", abort);
+    };
+    const resume = () => {
+      cleanup();
+      resolve();
+    };
+    const abort = () => {
+      cleanup();
+      reject(signal.reason);
+    };
+    const timer = milliseconds ? setTimeout(resume, milliseconds) : undefined;
+    window.addEventListener("online", resume, { once: true });
+    signal.addEventListener("abort", abort, { once: true });
+  });
+  if (delay && navigator.onLine !== false) {
+    onWaiting("A conexão falhou. Tentando novamente…");
+    await wait(delay);
+  }
+  while (navigator.onLine === false) {
+    onWaiting("Sem conexão. O envio será retomado quando a internet voltar.");
+    await wait();
+  }
+  signal.throwIfAborted();
+}
+
 async function uploadOneFile(
   file,
   accountSlot,
   driveParentId,
   targetFolderId = null,
-  { retryFingerprint = "", batchFingerprints } = {},
+  {
+    retryFingerprint = "",
+    batchFingerprints,
+    batchSignal,
+    account = { ...driveManager.getAccount(accountSlot) },
+  } = {},
 ) {
   const uploadId = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const itemEl = document.createElement("div");
@@ -8047,8 +8116,8 @@ async function uploadOneFile(
   itemEl.dataset.cancellable = "true";
   itemEl.innerHTML = `
     <div class="upload-item-top">
-      <div class="upload-item-name"><span class="account-badge">${slotTag(accountSlot)}</span> ${esc(file.name)}</div>
-      <button class="upload-cancel">Cancelar</button>
+      <div class="upload-item-name" title="${esc(file.name)}"><span class="account-badge">${slotTag(accountSlot)}</span> ${esc(file.name)}</div>
+      <button class="upload-cancel" type="button">Cancelar</button>
     </div>
     <div class="upload-item-destination">Destino: ${esc(formatDriveDestination(accountSlot, targetFolderId))}</div>
     <div class="upload-item-bar-wrap"><div class="upload-item-bar" style="width:0%"></div></div>
@@ -8059,28 +8128,51 @@ async function uploadOneFile(
   const status = itemEl.querySelector(".upload-item-status");
   const cancelBtn = itemEl.querySelector(".upload-cancel");
   const uploadController = new AbortController();
+  const signal = batchSignal
+    ? AbortSignal.any([uploadController.signal, batchSignal])
+    : uploadController.signal;
   activeUploads.set(uploadId, uploadController);
-  let xhr = null;
-  let cancelled = false;
   let fingerprint = retryFingerprint;
   let releaseBytes;
-  cancelBtn.onclick = () => {
-    cancelled = true;
-    uploadController.abort();
-    xhr?.abort();
-    activeUploads.delete(uploadId);
-    status.textContent = "Cancelado";
-    itemEl.dataset.status = "cancelled";
-    cancelBtn.remove();
-    itemEl.classList.add("upload-complete");
-    scheduleUploadItemRemoval(itemEl, 900);
+  cancelBtn.onclick = () => uploadController.abort();
+  const checkDestinationAccount = () => {
+    signal.throwIfAborted();
+    const current = driveManager.getAccount(accountSlot);
+    if (
+      account?.email !== current?.email ||
+      (account?.persistentId && account.persistentId !== current?.persistentId)
+    ) {
+      throw new Error("A conta de destino mudou. Selecione o destino e envie novamente.");
+    }
+  };
+  const waitForConnection = async (delay) => {
+    await waitForUploadConnection(
+      signal,
+      (message) => {
+        itemEl.dataset.status = "paused";
+        status.textContent = message;
+        updateActivityCenter();
+      },
+      delay,
+    );
+    checkDestinationAccount();
+    if (itemEl.dataset.status === "paused") {
+      itemEl.dataset.status = "active";
+      status.textContent = "Retomando envio…";
+      updateActivityCenter();
+    }
   };
 
   try {
-    releaseBytes = await reserveTransferBytes(
-      file.size,
-      uploadController.signal,
-    );
+    await waitForConnection();
+    releaseBytes = await reserveTransferBytes(file.size, signal);
+    if (!driveParentId) {
+      await waitForConnection();
+      const folder = getFolder(targetFolderId);
+      if (!folder || folder.deletedAt)
+        throw new Error("A pasta de destino do upload não está mais disponível.");
+      driveParentId = await ensureFolderOnDrive(folder, accountSlot);
+    }
     const fileType = getFileType(file);
     const photoPromise = fileType === "image"
       ? getPhotoInsights(file).catch((error) => {
@@ -8088,11 +8180,8 @@ async function uploadOneFile(
           return null;
         })
       : Promise.resolve(null);
-    const contentHash = await getOrComputeUploadHash(
-      file,
-      uploadController.signal,
-    );
-    if (cancelled) return false;
+    const contentHash = await getOrComputeUploadHash(file, signal);
+    signal.throwIfAborted();
     if (!fingerprint) {
       const signature = JSON.stringify([
         "upload",
@@ -8105,37 +8194,44 @@ async function uploadOneFile(
       batchFingerprints?.set(signature, occurrence + 1);
       fingerprint = JSON.stringify([signature, occurrence]);
     }
-    const transfer = await reserveTransfer(db, fingerprint, () =>
-      driveManager.reserveFileId(accountSlot),
-    );
-    const existing = transfer.resumed
-      ? await driveManager.findUploadedFile(
-          accountSlot,
-          transfer.driveId,
-          file.size,
-        )
-      : null;
-    const metadata =
-      existing ||
-      (await driveManager.uploadFile(accountSlot, file, driveParentId, {
-        fileId: transfer.driveId,
-        signal: uploadController.signal,
-        onXhr: (nextXhr) => {
-          xhr = nextXhr;
-          activeUploads.set(uploadId, uploadController);
-        },
-        onProgress: (loaded, total) => {
-          const pct = total ? Math.round((loaded / total) * 100) : 0;
-          bar.style.width = `${pct}%`;
-          status.textContent = `${pct}% · ${slotTag(accountSlot)}`;
-          itemEl.setAttribute(
-            "aria-label",
-            `Enviando ${file.name}: ${pct}% para ${slotTag(accountSlot)}`,
-          );
-          updateActivityCenter();
-        },
-      }));
-    if (cancelled) return false;
+    const send = async () => {
+      const transfer = await reserveTransfer(db, fingerprint, () =>
+        driveManager.reserveFileId(accountSlot),
+      );
+      checkDestinationAccount();
+      const existing = transfer.resumed
+        ? await driveManager.findUploadedFile(accountSlot, transfer.driveId, file.size)
+        : null;
+      checkDestinationAccount();
+      const metadata =
+        existing ||
+        (await driveManager.uploadFile(accountSlot, file, driveParentId, {
+          fileId: transfer.driveId,
+          signal,
+          retryDelay: (ms) => waitForConnection(ms * 5),
+          onProgress: (loaded, total) => {
+            const pct = total ? Math.round((loaded / total) * 100) : 0;
+            bar.style.width = `${pct}%`;
+            status.textContent = `${pct}% · ${slotTag(accountSlot)}`;
+          },
+        }));
+      return { transfer, metadata };
+    };
+    let result;
+    for (let attempt = 0; ; attempt++) {
+      await waitForConnection(attempt ? 2000 * 2 ** (attempt - 1) : 0);
+      try {
+        result = await send();
+        break;
+      } catch (error) {
+        signal.throwIfAborted();
+        if (!isRetryableUploadError(error)) throw error;
+        if (navigator.onLine === false) attempt = -1;
+        else if (attempt >= 2) throw error;
+      }
+    }
+    signal.throwIfAborted();
+    const { transfer, metadata } = result;
     status.textContent = "Finalizando metadados...";
     cancelBtn.disabled = true;
     itemEl.dataset.cancellable = "false";
@@ -8213,7 +8309,8 @@ async function uploadOneFile(
       file,
     );
     addHistory(`Upload ${slotTag(accountSlot)}: ${file.name}`);
-    status.textContent = "Concluido no Drive";
+    bar.style.width = "100%";
+    status.textContent = "Concluído no Drive";
     status.style.color = "var(--accent)";
     cancelBtn.remove();
     itemEl.classList.add("upload-complete");
@@ -8221,7 +8318,13 @@ async function uploadOneFile(
     scheduleUploadItemRemoval(itemEl);
     return true;
   } catch (error) {
-    if (cancelled || error?.name === "AbortError") return false;
+    cancelBtn.remove();
+    if (signal.aborted || error?.name === "AbortError") {
+      status.textContent = "Cancelado";
+      itemEl.dataset.status = "cancelled";
+      itemEl.classList.add("upload-complete");
+      return false;
+    }
     markActivityError(itemEl);
     const message = friendlyDriveError(
       error,
@@ -8229,15 +8332,20 @@ async function uploadOneFile(
       driveManager.getAccount(accountSlot)?.email,
       "enviar o arquivo",
     );
-    status.innerHTML = `${esc(message)} <button class="upload-retry" type="button">Tentar novamente</button>`;
+    status.innerHTML = `<span>${esc(message)}</span> <button class="upload-retry" type="button">Tentar novamente</button>`;
     status.style.color = "var(--danger)";
-    status.querySelector(".upload-retry").onclick = () => {
+    const retry = (batchSignal) => {
+      if (!failedUploadRetries.delete(itemEl)) return;
       itemEl.remove();
-      uploadOneFile(file, accountSlot, driveParentId, targetFolderId, {
+      return uploadOneFile(file, accountSlot, driveParentId, targetFolderId, {
         retryFingerprint: fingerprint,
         batchFingerprints,
+        batchSignal,
+        account,
       });
     };
+    failedUploadRetries.set(itemEl, retry);
+    status.querySelector(".upload-retry").onclick = () => retry();
     return false;
   } finally {
     releaseBytes?.();
@@ -8502,18 +8610,20 @@ activityCenterBtn?.addEventListener("click", () => {
   setActivityCenterOpen(uploadPanel.style.display === "none");
 });
 $("cancelActivities")?.addEventListener("click", () => {
-  activeUploads.forEach((xhr) => xhr.abort());
-  activeUploads.clear();
-  uploadList
-    .querySelectorAll(
-      '.upload-item[data-status="active"][data-cancellable="true"]',
-    )
-    .forEach((item) => {
-      item.dataset.status = "cancelled";
-      item.querySelector(".upload-item-status").textContent =
-        "Cancelado pelo usuário";
-    });
-  updateActivityCenter();
+  uploadBatches.forEach((controller) => controller.abort());
+  activeUploads.forEach((controller) => controller.abort());
+});
+retryUploadsBtn.addEventListener("click", async () => {
+  retryUploadsBtn.disabled = true;
+  try {
+    await runUploadBatch(
+      [...failedUploadRetries.values()],
+      (retry, signal) => retry(signal),
+      UPLOAD_CONCURRENCY,
+    );
+  } finally {
+    retryUploadsBtn.disabled = false;
+  }
 });
 $("clearActivities")?.addEventListener("click", () => {
   uploadList

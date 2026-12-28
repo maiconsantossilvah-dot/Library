@@ -26,7 +26,10 @@ export async function transferResumable(
             new Error(
               `Não foi possível retomar o envio (HTTP ${status.status}). O original foi preservado.`,
             ),
-            { status: status.status },
+            {
+              status: status.status,
+              code: status.status === 404 ? "upload_session_expired" : undefined,
+            },
           );
         const range = status.headers.get("range")?.match(/bytes=0-(\d+)/);
         offset = range ? Number(range[1]) + 1 : 0;

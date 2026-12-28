@@ -3820,9 +3820,10 @@ body {
   }
 }
 .upload-panel-header {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
+  gap: 6px;
   padding: 9px 12px;
   border-bottom: 1px solid var(--border);
   font-family: var(--font-mono);
@@ -3843,8 +3844,9 @@ body {
   color: var(--text);
 }
 #uploadList {
-  max-height: calc(min(46vh, 360px) - 39px);
+  min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
 }
 #uploadList::-webkit-scrollbar {
   width: 4px;
@@ -3860,10 +3862,12 @@ body {
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:
     "name action"
-    "bar status";
+    "destination destination"
+    "bar bar"
+    "status status";
   align-items: center;
   gap: 5px 8px;
   transition:
@@ -3885,7 +3889,6 @@ body {
 }
 .upload-cancel,
 .upload-retry {
-  grid-area: action;
   border: 1px solid var(--border2);
   background: var(--bg3);
   color: var(--text2);
@@ -3894,6 +3897,10 @@ body {
   font-family: var(--font-mono);
   font-size: 9px;
   cursor: pointer;
+}
+.upload-cancel {
+  grid-area: action;
+  justify-self: end;
 }
 .upload-cancel:hover,
 .upload-retry:hover {
@@ -3915,10 +3922,14 @@ body {
 }
 .upload-item-status {
   grid-area: status;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  overflow-wrap: anywhere;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 11px;
   color: var(--text3);
-  white-space: nowrap;
 }
 .upload-item.upload-complete {
   opacity: 0.72;
@@ -4610,12 +4621,13 @@ body {
   font: 700 9px/1 var(--font-mono);
 }
 .upload-progress-panel {
+  flex-direction: column;
   width: min(440px, calc(100vw - 24px));
   max-height: min(72vh, 680px);
   overflow: hidden;
 }
 .upload-panel-header {
-  align-items: center;
+  flex: none;
 }
 .upload-panel-header > div:first-child {
   display: grid;
@@ -4629,7 +4641,9 @@ body {
   font-size: 9px;
 }
 .activity-panel-actions {
+  grid-column: 1 / -1;
   display: flex !important;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
 }
@@ -4643,19 +4657,17 @@ body {
   font-size: 9px;
   cursor: pointer;
 }
-#uploadList {
-  max-height: calc(min(72vh, 680px) - 68px);
-  overflow-y: auto;
-}
 .upload-item[data-status="complete"] {
   opacity: 0.82;
 }
 .upload-item-destination {
+  grid-area: destination;
   color: var(--text3);
-  font: 9px/1.4 var(--font-mono);
+  font: 10px/1.4 var(--font-mono);
+  overflow-wrap: anywhere;
 }
-.upload-retry {
-  margin-left: 6px;
+.upload-panel-header button[hidden] {
+  display: none;
 }
 
 @media (max-width: 760px) {

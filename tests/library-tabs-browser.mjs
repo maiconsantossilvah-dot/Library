@@ -836,6 +836,46 @@ try {
     })),
   );
 
+  // A long network error and a filled history must fit in the activity panel.
+  const activityPanel = page.locator("#uploadPanel");
+  await page.locator("#activityCenterBtn").evaluate((button) => button.click());
+  await activityPanel.evaluate((panel) => {
+    const list = panel.querySelector("#uploadList");
+    panel.querySelector("#retryUploads").hidden = false;
+    for (let index = 0; index < 12; index++) {
+      const row = document.createElement("div");
+      row.className = "upload-item upload-error";
+      row.innerHTML = `
+        <div class="upload-item-top"><div class="upload-item-name">Página de mangá ${index + 1}.png</div></div>
+        <div class="upload-item-destination">Destino: Ac3 / VAULT / Mangás / ${"Destino".repeat(12)}</div>
+        <div class="upload-item-bar-wrap"><div class="upload-item-bar"></div></div>
+        <div class="upload-item-status"><span>Não foi possível enviar o arquivo porque a internet ou o Google está indisponível.</span>
+        <button class="upload-retry" type="button">Tentar novamente</button></div>`;
+      list.append(row);
+    }
+  });
+  for (const width of [900, 320]) {
+    await page.setViewportSize({ width, height: 600 });
+    await page.waitForFunction(() => {
+      const panel = document.querySelector("#uploadPanel");
+      return panel.getAnimations().every((animation) => animation.playState === "finished");
+    });
+    assert.deepEqual(
+      await activityPanel.evaluate((panel) => {
+        const list = panel.querySelector("#uploadList");
+        const bounds = panel.getBoundingClientRect();
+        const retry = list.querySelector(".upload-retry").getBoundingClientRect();
+        return {
+          scrollsVertically: list.scrollHeight > list.clientHeight,
+          fitsHorizontally: list.scrollWidth === list.clientWidth,
+          retryIsInside: retry.left >= bounds.left && retry.right <= bounds.right,
+          listIsInside: list.getBoundingClientRect().bottom <= bounds.bottom,
+        };
+      }),
+      { scrollsVertically: true, fitsHorizontally: true, retryIsInside: true, listIsInside: true },
+    );
+  }
+
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ one, many, after, milliseconds }));
   console.log(

@@ -793,7 +793,7 @@ export class GoogleDriveManager {
     slot,
     file,
     parentId,
-    { fileId, readChunk, onProgress, onXhr, signal } = {},
+    { fileId, readChunk, onProgress, onXhr, signal, retryDelay } = {},
   ) {
     const normalized = normalizeSlot(slot);
     const session = await this.getValidSession(normalized);
@@ -846,11 +846,9 @@ export class GoogleDriveManager {
         this.sessions.delete(normalized);
         this.onSessionInvalid?.(normalized, payload);
       }
-      throw new Error(
-        driveErrorMessage(
-          payload,
-          "Nao foi possivel iniciar o upload no Drive",
-        ),
+      throw Object.assign(
+        new Error(driveErrorMessage(payload, "Nao foi possivel iniciar o upload no Drive")),
+        { status: startResponse.status },
       );
     }
     const uploadUrl = startResponse.headers.get("location");
@@ -893,7 +891,7 @@ export class GoogleDriveManager {
           headers: { "Content-Range": `bytes */${file.size}` },
           signal,
         }),
-      { signal },
+      { signal, delay: retryDelay },
     );
     if (!uploaded?.id || (fileId && uploaded.id !== fileId))
       throw new Error(
@@ -965,8 +963,9 @@ export class GoogleDriveManager {
       };
       xhr.onerror = () =>
         reject(
-          new Error(
-            "Não foi possível acessar o servidor de upload do Google Drive. Verifique a conexão ou algum bloqueio a www.googleapis.com e tente novamente.",
+          Object.assign(
+            new Error("Não foi possível acessar o servidor de upload do Google Drive."),
+            { code: "upload_network" },
           ),
         );
       xhr.onabort = () =>

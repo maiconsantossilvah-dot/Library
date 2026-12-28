@@ -120,6 +120,61 @@ test("retentativa com ID reservado recupera o envio confirmado pelo Drive", asyn
   ]);
 });
 
+test("queda durante o envio aguarda a conexão e consulta a mesma sessão antes de reenviar", async (t) => {
+  const manager = connectedManager();
+  const file = new File(["abcdef"], "pagina.txt");
+  const session = "https://upload.example/session";
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (options.method === "POST") {
+      requests.push("nova sessão");
+      return new Response(null, { headers: { location: session } });
+    }
+    requests.push("consulta");
+    assert.equal(url, session);
+    assert.equal(options.headers["Content-Range"], "bytes */6");
+    return new Response(null, { status: 308, headers: { range: "bytes=0-2" } });
+  });
+  const originalXHR = globalThis.XMLHttpRequest;
+  t.after(() => { globalThis.XMLHttpRequest = originalXHR; });
+  globalThis.XMLHttpRequest = class {
+    upload = {};
+    headers = {};
+    open(method, url) {
+      assert.equal(method, "PUT");
+      assert.equal(url, session);
+    }
+    setRequestHeader(name, value) {
+      this.headers[name] = value;
+    }
+    send(blob) {
+      requests.push([this.headers["Content-Range"], blob.size]);
+      if (blob.size === file.size) this.onerror();
+      else {
+        this.status = 200;
+        this.responseText = JSON.stringify({ id: "reserved", size: file.size });
+        this.onload();
+      }
+      this.onloadend();
+    }
+  };
+
+  const waiting = Promise.withResolvers();
+  const online = Promise.withResolvers();
+  const upload = manager.uploadFile("ac1", file, "pasta", {
+    fileId: "reserved",
+    retryDelay: () => {
+      waiting.resolve();
+      return online.promise;
+    },
+  });
+  await waiting.promise;
+  assert.deepEqual(requests, ["nova sessão", [undefined, 6]]);
+  online.resolve();
+  assert.equal((await upload).id, "reserved");
+  assert.deepEqual(requests, ["nova sessão", [undefined, 6], "consulta", ["bytes 3-5/6", 3]]);
+});
+
 test("cópia entre contas solicita e envia um trecho por vez", async (t) => {
   const chunkSize = 8 * 1024 * 1024;
   const fileSize = chunkSize + 3;

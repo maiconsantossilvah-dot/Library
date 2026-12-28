@@ -164,7 +164,7 @@ test("atividades, exclusão de pastas e esvaziamento da lixeira pelo catálogo",
   await startVerification();
   finishVerification({ trashed: true });
   await waitFor(() => latestActivity().dataset.status === "error");
-  assert.equal(activityPanel.style.display, "block");
+  assert.equal(activityPanel.style.display, "flex");
   assert.equal(activityButton.getAttribute("aria-expanded"), "true");
   document.getElementById("closePanel").click();
   assert.equal(activityButton.getAttribute("aria-expanded"), "false");
@@ -175,7 +175,7 @@ test("atividades, exclusão de pastas e esvaziamento da lixeira pelo catálogo",
   await waitFor(() => latestActivity().dataset.status === "complete");
   assert.equal(activityPanel.style.display, "none");
   activityButton.click();
-  assert.equal(activityPanel.style.display, "block");
+  assert.equal(activityPanel.style.display, "flex");
   activityButton.click();
   assert.equal(activityPanel.style.display, "none");
 
@@ -239,5 +239,83 @@ test("atividades, exclusão de pastas e esvaziamento da lixeira pelo catálogo",
     ["delete", "trash-retry"],
     ["delete", "trash-retry"],
   ]);
+
+  let online = true;
+  let interrupt = true;
+  let rejectUploads = false;
+  const uploadAttempts = [];
+  const uploadRows = (status) =>
+    [...document.querySelectorAll(`[data-activity-type="upload"][data-status="${status}"]`)];
+  const changeConnection = (value) => {
+    online = value;
+    w.dispatchEvent(new w.Event(value ? "online" : "offline"));
+  };
+  Object.defineProperty(w.navigator, "onLine", { get: () => online });
+  t.mock.method(manager, "getAccounts", () => [
+    { slot: "ac1", email: "test@example.test", connected: true },
+  ]);
+  let reservedIds = 0;
+  t.mock.method(manager, "reserveFileId", async () => `upload-${++reservedIds}`);
+  t.mock.method(manager, "findUploadedFile", async () => null);
+  t.mock.method(manager, "uploadFile", async (_, file, parent, { fileId }) => {
+    assert.equal(parent, "root");
+    uploadAttempts.push([file.name, fileId]);
+    if (interrupt) {
+      changeConnection(false);
+      throw new TypeError("Failed to fetch");
+    }
+    if (rejectUploads) throw Object.assign(new Error("Limite do Drive."), { status: 403 });
+    return { id: fileId, size: file.size };
+  });
+  const uploadFiles = async (prefix, count) => {
+    const input = document.getElementById("fileInput");
+    Object.defineProperty(input, "files", {
+      configurable: true,
+      value: Array.from({ length: count }, (_, index) =>
+        new File([`${prefix}-${index}`], `${prefix}-${index}.txt`),
+      ),
+    });
+    input.dispatchEvent(new w.Event("change"));
+    await waitFor(() =>
+      document.getElementById("confirmModal").classList.contains("active"),
+    );
+    document.getElementById("confirmModalConfirm").click();
+  };
+
+  await uploadFiles("retomada", 7);
+  await waitFor(() => uploadRows("paused").length === 5);
+  assert.equal(activityPanel.style.display, "none");
+  assert.equal(uploadRows("error").length, 0);
+  assert.match(document.getElementById("activitySummary").textContent, /aguardando conexão/);
+  const [interruptedName, interruptedId] = uploadAttempts[0];
+  interrupt = false;
+  changeConnection(true);
+  await waitFor(() => uploadRows("complete").length === 7);
+  assert.deepEqual(
+    uploadAttempts.filter(([name]) => name === interruptedName),
+    [[interruptedName, interruptedId], [interruptedName, interruptedId]],
+  );
+  assert.equal(reservedIds, 7);
+
+  const beforeCancellation = uploadAttempts.length;
+  changeConnection(false);
+  await uploadFiles("cancelamento", 7);
+  await waitFor(() => uploadRows("paused").length === 5);
+  document.getElementById("cancelActivities").click();
+  await waitFor(() => uploadRows("cancelled").length === 5);
+  changeConnection(true);
+  assert.equal(uploadAttempts.length, beforeCancellation);
+
+  rejectUploads = true;
+  await uploadFiles("falha", 2);
+  await waitFor(() => uploadRows("error").length === 2);
+  assert.equal(activityPanel.style.display, "flex");
+  const retryButton = document.getElementById("retryUploads");
+  assert.equal(retryButton.hidden, false);
+  rejectUploads = false;
+  retryButton.click();
+  await waitFor(() => uploadRows("complete").length === 9);
+  assert.equal(retryButton.hidden, true);
+  assert.equal(reservedIds, 9);
   await new Promise((resolve) => setTimeout(resolve, 200));
 });
