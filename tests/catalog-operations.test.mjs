@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import { JSDOM } from "jsdom";
 import { IDBFactory } from "fake-indexeddb";
 
-test("exclusão de pastas e esvaziamento da lixeira pelo catálogo", async (t) => {
+test("atividades, exclusão de pastas e esvaziamento da lixeira pelo catálogo", async (t) => {
   const dom = new JSDOM(await fs.readFile("index.html", "utf8"), {
     url: "https://catalog.test/",
     pretendToBeVisual: true,
@@ -68,6 +68,15 @@ test("exclusão de pastas e esvaziamento da lixeira pelo catálogo", async (t) =
   t.mock.method(manager, "isConnected", () => true);
   t.mock.method(manager, "ensureRootFolder", async () => "root");
   t.mock.method(manager, "listIndexFiles", async () => []);
+  let finishVerification;
+  t.mock.method(
+    manager,
+    "getMetadata",
+    () =>
+      new Promise((resolve) => {
+        finishVerification = resolve;
+      }),
+  );
   t.mock.method(manager, "uploadIndex", async () => ({ id: "index" }));
   t.mock.method(manager, "listFolderChildren", async (_, id) =>
     [...remote.get(id)].map((childId) => ({ id: childId })),
@@ -126,6 +135,49 @@ test("exclusão de pastas e esvaziamento da lixeira pelo catálogo", async (t) =
       message.test(document.getElementById("toast").textContent),
     );
   };
+
+  const activityPanel = document.getElementById("uploadPanel");
+  const activityButton = document.getElementById("activityCenterBtn");
+  const latestActivity = () =>
+    document.querySelector("#uploadList").lastElementChild;
+  const startVerification = async () => {
+    finishVerification = null;
+    document.getElementById("btnCheckFiles").click();
+    await waitFor(
+      () => finishVerification && latestActivity()?.dataset.status === "active",
+    );
+  };
+
+  await waitFor(() =>
+    [...document.querySelectorAll(".file-name")].some(
+      (button) => button.textContent === "public",
+    ),
+  );
+  assert.equal(activityPanel.style.display, "none");
+  await startVerification();
+  assert.equal(activityPanel.style.display, "none");
+  assert.equal(document.getElementById("activityCount").textContent, "1");
+  finishVerification({ trashed: false });
+  await waitFor(() => latestActivity().dataset.status === "complete");
+  assert.equal(activityPanel.style.display, "none");
+
+  await startVerification();
+  finishVerification({ trashed: true });
+  await waitFor(() => latestActivity().dataset.status === "error");
+  assert.equal(activityPanel.style.display, "block");
+  assert.equal(activityButton.getAttribute("aria-expanded"), "true");
+  document.getElementById("closePanel").click();
+  assert.equal(activityButton.getAttribute("aria-expanded"), "false");
+
+  await startVerification();
+  assert.equal(activityPanel.style.display, "none");
+  finishVerification({ trashed: false });
+  await waitFor(() => latestActivity().dataset.status === "complete");
+  assert.equal(activityPanel.style.display, "none");
+  activityButton.click();
+  assert.equal(activityPanel.style.display, "block");
+  activityButton.click();
+  assert.equal(activityPanel.style.display, "none");
 
   await removeFolder("private", /itens no Drive/);
   assert.deepEqual(actions, []);

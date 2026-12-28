@@ -5160,7 +5160,7 @@ async function executeCopyFileAcrossAccounts(file, options) {
   itemEl.dataset.cancellable = "true";
   itemEl.innerHTML = `<div class="upload-item-top"><div class="upload-item-name"><span class="account-badge">${slotTag(sourceSlot)}→${slotTag(targetSlot)}</span> ${esc(file.name)}</div></div><div class="upload-item-destination">Destino: ${esc(formatDriveDestination(targetSlot, targetFolderId))}</div><div class="upload-item-bar-wrap"><div class="upload-item-bar" style="width:0%"></div></div><div class="upload-item-status">Baixando da conta de origem...</div>`;
   uploadList.appendChild(itemEl);
-  showActivityCenter();
+  updateActivityCenter();
   const bar = itemEl.querySelector(".upload-item-bar");
   const status = itemEl.querySelector(".upload-item-status");
   const copyController = new AbortController();
@@ -5315,8 +5315,7 @@ async function executeCopyFileAcrossAccounts(file, options) {
         : "Cancelado. O original foi preservado.";
       return;
     }
-    itemEl.dataset.status = "error";
-    itemEl.classList.add("upload-error");
+    markActivityError(itemEl);
     if (copySaved && deleteOriginal) {
       status.innerHTML = `A cópia foi concluída. A movimentação ainda precisa ser finalizada. <button class="upload-retry" type="button">Finalizar movimentação</button>`;
       const retry = status.querySelector(".upload-retry");
@@ -5336,6 +5335,7 @@ async function executeCopyFileAcrossAccounts(file, options) {
           updateActivityCenter();
         } catch (deleteError) {
           retry.disabled = false;
+          markActivityError(itemEl);
           showToast(
             friendlyDriveError(
               deleteError,
@@ -7669,8 +7669,6 @@ async function handleFiles(fileList) {
     fileInput.value = "";
     return;
   }
-  uploadPanel.style.display = "block";
-  updateActivityCenter();
   pendingUploadAccountSlot = destination.accountSlot;
   let completedUploads = 0;
   const batchFingerprints = new Map();
@@ -7883,15 +7881,17 @@ function updateActivityCenter() {
       : items.length
         ? `${items.length} concluída(s)`
         : "Nenhuma atividade";
-  activityCenterBtn?.setAttribute(
-    "aria-expanded",
-    uploadPanel.style.display !== "none" ? "true" : "false",
-  );
 }
 
-function showActivityCenter() {
-  uploadPanel.style.display = "block";
-  updateActivityCenter();
+function setActivityCenterOpen(open) {
+  uploadPanel.style.display = open ? "block" : "none";
+  activityCenterBtn?.setAttribute("aria-expanded", String(open));
+}
+
+function markActivityError(item) {
+  item.dataset.status = "error";
+  item.classList.add("upload-error");
+  setActivityCenterOpen(true);
 }
 
 async function uploadOneFile(
@@ -7916,7 +7916,7 @@ async function uploadOneFile(
     <div class="upload-item-bar-wrap"><div class="upload-item-bar" style="width:0%"></div></div>
     <div class="upload-item-status">Preparando Drive...</div>`;
   uploadList.appendChild(itemEl);
-  showActivityCenter();
+  updateActivityCenter();
   const bar = itemEl.querySelector(".upload-item-bar");
   const status = itemEl.querySelector(".upload-item-status");
   const cancelBtn = itemEl.querySelector(".upload-cancel");
@@ -8084,8 +8084,7 @@ async function uploadOneFile(
     return true;
   } catch (error) {
     if (cancelled || error?.name === "AbortError") return false;
-    itemEl.classList.add("upload-error");
-    itemEl.dataset.status = "error";
+    markActivityError(itemEl);
     const message = friendlyDriveError(
       error,
       accountSlot,
@@ -8360,14 +8359,9 @@ $("sidebarOpenBtn").onclick = () => {
   $("sidebarOpenBtn").classList.remove("visible");
   sidebar.classList.add("mobile-open");
 };
-$("closePanel").onclick = () => {
-  uploadPanel.style.display = "none";
-  updateActivityCenter();
-};
+$("closePanel").onclick = () => setActivityCenterOpen(false);
 activityCenterBtn?.addEventListener("click", () => {
-  uploadPanel.style.display =
-    uploadPanel.style.display === "none" ? "block" : "none";
-  updateActivityCenter();
+  setActivityCenterOpen(uploadPanel.style.display === "none");
 });
 $("cancelActivities")?.addEventListener("click", () => {
   activeUploads.forEach((xhr) => xhr.abort());
@@ -8639,7 +8633,6 @@ async function migrateLegacyFilesToDrive() {
     confirmText: "Migrar",
   });
   if (!confirmed) return;
-  showActivityCenter();
   migrationLiveRegion.textContent = `Migração iniciada: ${legacyFiles.length} arquivos para ${accountFullLabel(accountSlot)}.`;
   let migrated = 0;
   let failed = 0;
@@ -8680,7 +8673,7 @@ async function migrateLegacyFile(record, accountSlot) {
     <div class="upload-item-bar-wrap"><div class="upload-item-bar" style="width:0%"></div></div>
     <div class="upload-item-status">Baixando do Cloudinary...</div>`;
   uploadList.appendChild(itemEl);
-  showActivityCenter();
+  updateActivityCenter();
   const bar = itemEl.querySelector(".upload-item-bar");
   const status = itemEl.querySelector(".upload-item-status");
   try {
@@ -8724,8 +8717,7 @@ async function migrateLegacyFile(record, accountSlot) {
     itemEl.dataset.status = "complete";
     scheduleUploadItemRemoval(itemEl, 1600);
   } catch (error) {
-    itemEl.classList.add("upload-error");
-    itemEl.dataset.status = "error";
+    markActivityError(itemEl);
     status.innerHTML = `${esc(friendlyDriveError(error, accountSlot, driveManager.getAccount(accountSlot)?.email, "migrar este arquivo"))} <button class="upload-retry" type="button">Tentar novamente</button>`;
     status.querySelector(".upload-retry").onclick = async () => {
       itemEl.remove();
@@ -8778,7 +8770,6 @@ async function importFromUrl() {
       confirmText: "Enviar",
     });
     if (!confirmed) return;
-    showActivityCenter();
     const uploaded = await uploadOneFile(
       source,
       destination.accountSlot,
@@ -9011,7 +9002,7 @@ async function runFileVerification(records, label, { quiet = false } = {}) {
   itemEl.dataset.activityType = "verification";
   itemEl.innerHTML = `<div class="upload-item-top"><div class="upload-item-name">Verificando ${esc(label)}</div></div><div class="upload-item-bar-wrap"><div class="upload-item-bar" style="width:0%"></div></div><div class="upload-item-status">0 de ${records.length}</div>`;
   uploadList.appendChild(itemEl);
-  showActivityCenter();
+  updateActivityCenter();
   const bar = itemEl.querySelector(".upload-item-bar");
   const status = itemEl.querySelector(".upload-item-status");
   let missing = 0;
@@ -9042,16 +9033,16 @@ async function runFileVerification(records, label, { quiet = false } = {}) {
     bar.style.width = `${pct}%`;
     status.textContent = `${processed} de ${records.length} · ${missing} conflito(s)${skipped ? ` · ${skipped} ignorado(s)` : ""}`;
   }
-  itemEl.dataset.status = missing ? "error" : "complete";
-  itemEl.classList.toggle("upload-error", missing > 0);
-  itemEl.classList.toggle("upload-complete", missing === 0);
   if (missing || skipped) {
+    markActivityError(itemEl);
     status.innerHTML = `${missing} conflito(s) e ${skipped} não verificado(s). <button class="upload-retry" type="button">Tentar novamente</button>`;
     status.querySelector(".upload-retry").onclick = () => {
       itemEl.remove();
       runFileVerification(records, label, { quiet });
     };
   } else {
+    itemEl.dataset.status = "complete";
+    itemEl.classList.add("upload-complete");
     status.textContent = `${checked} arquivo(s) disponíveis`;
   }
   updateActivityCenter();
