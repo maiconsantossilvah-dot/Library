@@ -73,6 +73,10 @@ import { createMangaTranslator } from "./modules/manga-translator/index.js";
 import { clearPages as clearMangaTranslations } from "./modules/manga-translator/translation-cache.js";
 import { buildFolderCoverIndex } from "./modules/folder-covers.js";
 import {
+  captureShelfCover,
+  createShelfCoverPreviews,
+} from "./modules/shelf-cover-previews.js";
+import {
   createLocalTextSearch,
   extractSearchText,
 } from "./modules/local-text-search.js";
@@ -223,6 +227,23 @@ const driveThumbnailSavedAt = new Map(
 );
 const driveThumbnailRequests = new Map();
 const driveObjectUrls = new Map();
+const shelfCoverPreviews = createShelfCoverPreviews({
+  getSource(id) {
+    const file = fileById.get(id);
+    if (
+      !file || !isActiveFile(file) || file.fileType !== "image" ||
+      file.missing || !isGoogleDriveRecord(file) || !matchesAccountView(file)
+    ) return null;
+    const slot = recordAccountSlot(file);
+    if (!driveManager?.isConnected(slot)) return null;
+    const driveFileId = file.driveFileId;
+    const account = driveManager.getAccount(slot)?.email || "";
+    const key = JSON.stringify([id, slot, account, driveFileId, file.contentHash]);
+    return { id, slot, driveFileId, key };
+  },
+  getBlob: ({ slot, driveFileId }, signal) =>
+    driveManager.getBlob(slot, driveFileId, true, { signal }),
+});
 
 // Move modal state
 let fileToMove = null;
@@ -2780,6 +2801,14 @@ function renderLibraryPane(pane, tab, scopeGrid) {
   updateEmptyState(pane, tab, items.length + visibleSubfolders);
   pane.more.style.display = !pane.dispose && remaining > 0 ? "inline-flex" : "none";
   if (remaining > 0) pane.more.textContent = "Carregar mais (" + Math.min(PAGE_SIZE, remaining) + ")";
+  const stopCoverPreviews = mangaShelf && shelfCoverPreviews.observe(pane.element);
+  if (stopCoverPreviews) {
+    const disposeCatalog = pane.dispose;
+    pane.dispose = () => {
+      stopCoverPreviews();
+      disposeCatalog?.();
+    };
+  }
 }
 
 function renderDashboardVisibility() {
@@ -3863,7 +3892,7 @@ document.addEventListener(
     const file = fileById.get(id);
     if (!file) return;
     loadDriveThumbnail(file, true).then((thumbnail) => {
-      if (thumbnail) image.src = thumbnail;
+      if (thumbnail && image.dataset.driveFileId === id) image.src = thumbnail;
     });
   },
   true,
@@ -3962,11 +3991,14 @@ function makeFolderCard(folder, count, mangaShelf) {
     ["image", "video"].includes(coverCandidate.fileType)
       ? coverCandidate
       : getAutomaticFolderCover(folder.id);
-  const coverUrl =
-    (recordAccountSlot(folder) === activeAccountView ||
-    activeAccountView === "all"
+  const customCover =
+    recordAccountSlot(folder) === activeAccountView || activeAccountView === "all"
       ? folder.customCover
-      : "") || (coverFile ? folderCoverUrl(coverFile, mangaShelf) : "");
+      : "";
+  const coverUrl = customCover || folderCoverUrl(coverFile, mangaShelf);
+  const driveCover = !customCover && isGoogleDriveRecord(coverFile) ? coverFile : null;
+  const upgradeCover = mangaShelf && driveCover?.fileType === "image" &&
+    !driveCover.customCover && !driveCover.coverFileId;
   const coverRatio =
     coverFile?.width && coverFile?.height
       ? `${coverFile.width} / ${coverFile.height}`
@@ -3976,8 +4008,8 @@ function makeFolderCard(folder, count, mangaShelf) {
   const subCount = descendantFolderCountByFolder.get(folder.id) || 0;
   card.style.setProperty("--folder-cover-ratio", coverRatio);
   card.innerHTML = `
-    <div class="folder-card-cover ${coverUrl ? "has-cover" : ""}">
-      ${coverUrl ? `<img src="${esc(coverUrl)}" data-drive-file-id="${!folder.customCover && isGoogleDriveRecord(coverFile) ? esc(coverFile.id) : ""}" alt="${esc(folder.name)}" loading="lazy" />` : `<span${isGoogleDriveRecord(coverFile) ? ` data-drive-thumb-id="${esc(coverFile.id)}"` : ""}>${icon("Folder")}</span>`}
+    <div class="folder-card-cover ${coverUrl ? "has-cover" : ""}"${upgradeCover ? ` data-shelf-cover-id="${esc(driveCover.id)}"` : ""}>
+      ${coverUrl ? `<img src="${esc(coverUrl)}" data-drive-file-id="${driveCover ? esc(driveCover.id) : ""}" alt="${esc(folder.name)}" loading="lazy" />` : `<span${driveCover ? ` data-drive-thumb-id="${esc(driveCover.id)}"` : ""}>${icon("Folder")}</span>`}
       <span class="account-badge folder-card-account">${accountBadge(folder)}</span>
       <button class="folder-card-cover-btn" type="button" title="Escolher capa da pasta">Capa</button>
     </div>
@@ -4029,7 +4061,7 @@ function getFolderPathLabel(folderId) {
 }
 
 function folderCoverUrl(file, portrait = false) {
-  return mediaThumbUrl(file, 520, portrait ? 728 : 260);
+  return portrait ? mediaThumbUrl(file, 840, 1176) : mediaThumbUrl(file, 520, 260);
 }
 
 function getAutomaticFolderCover(folderId) {
@@ -4180,7 +4212,9 @@ $("coverUpload").onchange = async (event) => {
     image.src = url;
     await image.decode();
     await updateDoc(doc(db, collectionName, target.id), {
-      customCover: captureCover(image),
+      customCover: collectionName === "vault_folders"
+        ? captureShelfCover(image)
+        : captureCover(image),
       coverFileId: null,
     });
     closeFolderCoverPicker();
@@ -5761,6 +5795,7 @@ async function deleteStoredFilePermanently(file) {
       `Conecte ${slot.toUpperCase()} para excluir o arquivo do Drive`,
     );
   await driveManager.deleteFile(slot, file.driveFileId);
+  shelfCoverPreviews.forgetFiles(new Set([file.id]));
   const objectUrl = driveObjectUrls.get(file.id);
   if (objectUrl) URL.revokeObjectURL(objectUrl);
   driveObjectUrls.delete(file.id);
@@ -9276,6 +9311,7 @@ async function scrubPrivateTraces(rows) {
     rows.filter((row) => row.collection === "vault_files").map((row) => row.id),
   );
   ids.forEach((id) => localTextSearch.block(id));
+  shelfCoverPreviews.forgetFiles(ids);
   if (ids.size) {
     mangaTranslator?.dispose();
     mangaTranslator = null;

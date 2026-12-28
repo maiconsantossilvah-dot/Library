@@ -125,14 +125,19 @@ export function installVideoScenes({
   render();
 }
 
-export function captureCover(media) {
-  const width = media.videoWidth || media.naturalWidth;
-  const height = media.videoHeight || media.naturalHeight;
+export function captureCover(
+  media,
+  { maxSize = 960, type = "image/jpeg", quality = 0.85 } = {},
+) {
+  const width = media.videoWidth ?? media.naturalWidth ?? media.width;
+  const height = media.videoHeight ?? media.naturalHeight ?? media.height;
   if (!width || !height) throw new Error("A imagem ainda nao esta pronta");
   const canvas = document.createElement("canvas");
-  const scale = Math.min(1, 960 / Math.max(width, height));
-  canvas.width = Math.round(width * scale);
-  canvas.height = Math.round(height * scale);
-  canvas.getContext("2d").drawImage(media, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL("image/jpeg", 0.85);
+  const scale = Math.min(1, maxSize / Math.max(width, height));
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  const context = canvas.getContext("2d");
+  context.imageSmoothingQuality = "high";
+  context.drawImage(media, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL(type, quality);
 }

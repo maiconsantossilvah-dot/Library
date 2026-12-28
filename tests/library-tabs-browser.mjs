@@ -474,7 +474,11 @@ try {
       folderId: "shelf-chapter",
       name: "01.png",
       fileType: "image",
-      url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR9kAAAAASUVORK5CYII=",
+      provider: "google-drive",
+      accountSlot: "ac1",
+      driveFileId: "test-shelf-cover",
+      driveThumbnailLink:
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR9kAAAAASUVORK5CYII=",
     });
   });
   const setSubfolderLayout = async (folder, value) => {
@@ -499,7 +503,7 @@ try {
   const volume = shelfGrid
     .locator(".folder-card")
     .filter({ hasText: "Volume 1" });
-  await volume.locator(".folder-card-cover img").waitFor();
+  await volume.locator('[data-shelf-cover-id="shelf-cover"] img').waitFor();
   const cover = await volume.locator(".folder-card-cover").boundingBox();
   assert.ok(cover && Math.abs(cover.width / cover.height - 5 / 7) < 0.02);
   assert.equal(
@@ -532,6 +536,84 @@ try {
   await shelfGrid
     .getByRole("button", { name: "Extras", exact: true })
     .waitFor();
+
+  const previewPage = await context.newPage();
+  await previewPage.goto(url + "/seed");
+  const upgraded = await previewPage.evaluate(async () => {
+    const { createShelfCoverPreviews } =
+      await import("/fixture/modules/shelf-cover-previews.js");
+    const canvas = document.createElement("canvas");
+    canvas.width = 1200;
+    canvas.height = 1800;
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#517ea1";
+    context.fillRect(0, 0, 1200, 1800);
+    const original = await new Promise((resolve) => canvas.toBlob(resolve));
+    const gallery = document.createElement("div");
+    document.body.append(gallery);
+    let downloads = 0;
+    const previews = createShelfCoverPreviews({
+      getSource: (id) => ({ id, key: id }),
+      async getBlob() {
+        downloads++;
+        return original;
+      },
+    });
+    const addCover = () => {
+      const cover = document.createElement("div");
+      cover.style.height = "80px";
+      cover.dataset.shelfCoverId = "shared-cover";
+      const image = document.createElement("img");
+      image.width = 60;
+      image.dataset.driveFileId = "shared-cover";
+      image.src = "about:blank";
+      cover.append(image);
+      gallery.append(cover);
+      return image;
+    };
+    const waitForCover = (image) =>
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(
+          () => reject(new Error("Capa nítida não carregou")),
+          7000,
+        );
+        image.addEventListener(
+          "load",
+          () => {
+            clearTimeout(timer);
+            resolve({
+              width: image.naturalWidth,
+              height: image.naturalHeight,
+              upgraded:
+                image.src.startsWith("data:image/webp") &&
+                !image.dataset.driveFileId,
+            });
+          },
+          { once: true },
+        );
+      });
+    const first = waitForCover(addCover());
+    const second = waitForCover(addCover());
+    const stop = previews.observe(gallery);
+    const visible = await Promise.all([first, second]);
+    stop();
+    gallery.replaceChildren();
+    const newer = waitForCover(addCover());
+    const stopAgain = previews.observe(gallery);
+    const reopened = await newer;
+    stopAgain();
+    return { downloads, dimensions: [...visible, reopened] };
+  });
+  await previewPage.close();
+  assert.equal(upgraded.downloads, 1);
+  assert.deepEqual(
+    upgraded.dimensions,
+    Array.from({ length: 3 }, () => ({
+      width: 960,
+      height: 1440,
+      upgraded: true,
+    })),
+  );
 
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ one, many, after, milliseconds }));
