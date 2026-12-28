@@ -470,14 +470,39 @@ try {
       );
     await addFolder("shelf-chapter", "Capítulo 1", "shelf-volume-1");
     await addFolder("shelf-extras", "Extras", "shelf-chapter");
+    const coverImage = (width, height) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext("2d");
+      context.fillStyle = "#517ea1";
+      context.fillRect(0, 0, width, height);
+      return canvas.toDataURL("image/png");
+    };
+    await store.updateDoc(store.doc(db, "vault_folders", "shelf-volume-2"), {
+      customCover: coverImage(160, 96),
+    });
+    for (let number = 1; number <= 3; number++) {
+      const name = "Página " + number + ".png";
+      await store.setDoc(
+        store.doc(db, "vault_files", "test-reader-" + number),
+        {
+          name,
+          folderId: "shelf-volume-38",
+          fileType: "image",
+          width: 600,
+          height: 1000,
+          url: coverImage(600, 1000),
+        },
+      );
+    }
     const coverFixture = {
       name: "01.png",
       fileType: "image",
       provider: "google-drive",
       accountSlot: "ac1",
       driveFileId: "test-shelf-cover",
-      driveThumbnailLink:
-        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR9kAAAAASUVORK5CYII=",
+      driveThumbnailLink: coverImage(96, 160),
     };
     await store.setDoc(store.doc(db, "vault_files", "shelf-cover"), {
       ...coverFixture,
@@ -511,7 +536,29 @@ try {
   const volume = shelfGrid
     .locator(".folder-card")
     .filter({ hasText: "Volume 01" });
+  const coverFit = async (card) =>
+    card.locator(".folder-card-cover img").evaluate(async (image) => {
+      await image.decode();
+      return {
+        width: image.naturalWidth,
+        height: image.naturalHeight,
+        fit: getComputedStyle(image).objectFit,
+      };
+    });
   await volume.locator('[data-shelf-cover-id="shelf-cover"] img').waitFor();
+  assert.deepEqual(await coverFit(volume), {
+    width: 96,
+    height: 160,
+    fit: "contain",
+  });
+  const horizontalCover = shelfGrid
+    .locator(".folder-card")
+    .filter({ hasText: "Volume 02" });
+  assert.deepEqual(await coverFit(horizontalCover), {
+    width: 160,
+    height: 96,
+    fit: "contain",
+  });
   const cover = await volume.locator(".folder-card-cover").boundingBox();
   assert.ok(cover && Math.abs(cover.width / cover.height - 5 / 7) < 0.02);
   assert.equal(
@@ -627,6 +674,80 @@ try {
     .getByRole("button", { name: "Extras", exact: true })
     .waitFor();
 
+  await page
+    .locator("#breadcrumb")
+    .getByRole("button", { name: "Mangás", exact: true })
+    .click();
+  await nextPage.click();
+  await manga.click();
+  await fileIn("Página 1.png").locator(".action-menu-btn").click();
+  await page.locator(".manga-btn-card:visible").click();
+  const reader = page.locator("#mangaReader");
+  const fullscreen = reader.getByRole("button", {
+    name: "Tela cheia",
+    exact: true,
+  });
+  const waitFullscreen = (active) =>
+    page.waitForFunction((expected) => {
+      const button = document.getElementById("mangaFullscreen");
+      return (
+        (document.fullscreenElement?.id === "mangaReader") === expected &&
+        button.getAttribute("aria-pressed") === String(expected)
+      );
+    }, active);
+  await page.locator("#mangaNext").click();
+  await reader.getByText("2 / 3", { exact: true }).waitFor();
+  const readerImage = reader.locator(".manga-page-single img");
+  await page.waitForFunction(
+    () => document.querySelector(".manga-page-single img")?.naturalWidth > 0,
+  );
+  const width = await readerImage.evaluate((image) => image.clientWidth);
+  await fullscreen.click();
+  await waitFullscreen(true);
+  assert.ok((await readerImage.evaluate((image) => image.clientWidth)) > width);
+  assert.equal(await reader.locator("#mangaCounter").textContent(), "2 / 3");
+  await fullscreen.click();
+  await waitFullscreen(false);
+
+  await reader.getByRole("button", { name: "Vertical", exact: true }).click();
+  const stage = reader.locator("#mangaStage");
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.manga-page-stack img[data-page-index="1"]')
+        ?.naturalWidth > 0,
+  );
+  await stage.evaluate((node) => {
+    const image = node.querySelector('[data-page-index="1"]');
+    const imageRect = image.getBoundingClientRect();
+    const viewport = node.getBoundingClientRect();
+    node.scrollTo({
+      top: node.scrollTop + imageRect.top - viewport.top + imageRect.height / 4,
+      behavior: "instant",
+    });
+  });
+  await reader.getByText("2 / 3", { exact: true }).waitFor();
+  await page.keyboard.press("f");
+  await waitFullscreen(true);
+  const offset = await stage.evaluate((node) => {
+    const rect = node
+      .querySelector('[data-page-index="1"]')
+      .getBoundingClientRect();
+    return (node.getBoundingClientRect().top - rect.top) / rect.height;
+  });
+  assert.ok(
+    Math.abs(offset - 0.25) < 0.05,
+    "Preserva o ponto de leitura em modo vertical",
+  );
+  await page.keyboard.press("Escape");
+  await waitFullscreen(false);
+  assert.ok(await reader.isVisible());
+  assert.equal(await reader.locator("#mangaCounter").textContent(), "2 / 3");
+  await page.keyboard.press("f");
+  await waitFullscreen(true);
+  await reader.getByRole("button", { name: "Fechar", exact: true }).click();
+  await waitFullscreen(false);
+  await reader.waitFor({ state: "hidden" });
+
   const previewPage = await context.newPage();
   await previewPage.goto(url + "/seed");
   const upgraded = await previewPage.evaluate(async () => {
@@ -638,7 +759,17 @@ try {
     const context = canvas.getContext("2d");
     context.fillStyle = "#517ea1";
     context.fillRect(0, 0, 1200, 1800);
-    const original = await new Promise((resolve) => canvas.toBlob(resolve));
+    const jpeg = await new Promise((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg"),
+    );
+    // JPEG APP1 segment with EXIF orientation 6 (90 degrees clockwise).
+    const orientation = new Uint8Array([
+      0xff, 0xe1, 0x00, 0x22, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 0x2a,
+      0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0,
+    ]);
+    const original = new Blob([jpeg.slice(0, 2), orientation, jpeg.slice(2)], {
+      type: "image/jpeg",
+    });
     const gallery = document.createElement("div");
     document.body.append(gallery);
     let downloads = 0;
@@ -699,8 +830,8 @@ try {
   assert.deepEqual(
     upgraded.dimensions,
     Array.from({ length: 3 }, () => ({
-      width: 960,
-      height: 1440,
+      width: 1440,
+      height: 960,
       upgraded: true,
     })),
   );

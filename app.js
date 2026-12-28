@@ -432,6 +432,7 @@ const mangaPrev = $("mangaPrev");
 const mangaNext = $("mangaNext");
 const mangaZoomIn = $("mangaZoomIn");
 const mangaZoomOut = $("mangaZoomOut");
+const mangaFullscreen = $("mangaFullscreen");
 const mangaClose = $("mangaClose");
 const connectionStatus = $("connectionStatus");
 
@@ -6933,7 +6934,7 @@ function syncLightboxViewControls() {
   if (fullscreenButton) {
     const label = fullscreenButton.querySelector("span:last-child");
     if (label)
-      label.textContent = document.fullscreenElement
+      label.textContent = document.fullscreenElement === lightbox
         ? "Sair da tela cheia"
         : "Tela cheia";
   }
@@ -6978,15 +6979,16 @@ function setLightboxZoom(value, options = {}) {
   syncLightboxViewControls();
 }
 
-async function toggleLightboxFullscreen() {
+function toggleLightboxFullscreen() {
+  return toggleFullscreen(lightbox);
+}
+
+async function toggleFullscreen(element) {
   try {
-    if (document.fullscreenElement) await document.exitFullscreen();
-    else if (lightbox.requestFullscreen) await lightbox.requestFullscreen();
-    else {
-      showToast("Tela cheia não está disponível neste navegador", "error");
-      return;
-    }
-    syncLightboxViewControls();
+    if (document.fullscreenElement === element) await document.exitFullscreen();
+    else if (element.requestFullscreen && document.fullscreenEnabled !== false)
+      await element.requestFullscreen();
+    else showToast("Tela cheia não está disponível neste navegador", "error");
   } catch (error) {
     showToast("Não foi possível abrir em tela cheia", "error");
     console.warn("Falha ao alternar tela cheia", error);
@@ -7178,6 +7180,11 @@ document.onkeydown = (e) => {
       (e.key === " " && e.target.closest("button"))
     )
       return;
+    if (e.key.toLowerCase() === "f" && !primaryModifier && !e.altKey) {
+      e.preventDefault();
+      if (!e.repeat) void toggleFullscreen(mangaReader);
+      return;
+    }
     if (e.key === "Escape") {
       if (mangaTranslator?.closePanel()) return;
       closeMangaReader();
@@ -7395,16 +7402,12 @@ function sizeMangaImage(image, width, height) {
     parseFloat(style.paddingBottom) -
     34;
   const fit = mangaState.fit || "width";
-  const base =
-    fit === "original"
-      ? width
-      : fit === "page"
-        ? Math.min(
-            width,
-            available,
-            (Math.max(1, availableHeight) * width) / height,
-          )
-        : Math.min(width, available);
+  const fitWidth = document.fullscreenElement === mangaReader
+    ? Math.max(1, available)
+    : Math.min(width, Math.max(1, available));
+  const base = fit === "original" ? width
+    : fit === "page" ? Math.min(fitWidth, Math.max(1, availableHeight) * width / height)
+    : fitWidth;
   image.style.setProperty("--manga-page-width", `${base}px`);
   image.style.aspectRatio = `${width} / ${height}`;
   image.dataset.baseScale = String(base / width);
@@ -7534,6 +7537,13 @@ function loadMangaImages() {
 
 function resizeMangaImages() {
   if (!mangaReader.classList.contains("active")) return;
+  const keepTop = mangaStage.scrollTop > 0;
+  const keepLeft = mangaStage.scrollLeft > 0;
+  const current = (keepTop || keepLeft) && mangaStage.querySelector(
+    `img[data-page-index="${mangaState.index}"]`,
+  );
+  const before = current ? current.getBoundingClientRect() : null;
+  const viewport = before?.height && before.width ? mangaStage.getBoundingClientRect() : null;
   mangaStage.querySelectorAll("img").forEach((image) => {
     const page = mangaState.pages[Number(image.dataset.pageIndex)];
     sizeMangaImage(
@@ -7542,8 +7552,30 @@ function resizeMangaImages() {
       image.naturalHeight || Number(page.height) || 1200,
     );
   });
+  if (!viewport) return;
+  const after = current.getBoundingClientRect();
+  mangaStage.scrollTo({
+    top: keepTop ? mangaStage.scrollTop + after.top - viewport.top +
+      (viewport.top - before.top) * after.height / before.height : 0,
+    left: keepLeft ? mangaStage.scrollLeft + after.left - viewport.left +
+      (viewport.left - before.left) * after.width / before.width : 0,
+    behavior: "instant",
+  });
 }
 window.addEventListener("resize", resizeMangaImages);
+
+function syncMangaFullscreen() {
+  const active = document.fullscreenElement === mangaReader;
+  mangaFullscreen.setAttribute("aria-pressed", String(active));
+  mangaFullscreen.classList.toggle("active", active);
+  mangaFullscreen.title = active ? "Sair da tela cheia (F)" : "Tela cheia (F)";
+  if (active && !mangaReader.classList.contains("active")) {
+    void toggleFullscreen(mangaReader);
+    return;
+  }
+  resizeMangaImages();
+}
+mangaReader.addEventListener("fullscreenchange", syncMangaFullscreen);
 
 function updateMangaCounter() {
   mangaCounter.textContent = `${mangaState.index + 1} / ${mangaState.pages.length}`;
@@ -7634,6 +7666,8 @@ function closeMangaReader() {
   disposeMangaImages();
   mangaPreloader?.dispose();
   mangaPreloader = null;
+  if (document.fullscreenElement === mangaReader)
+    void toggleFullscreen(mangaReader);
   mangaReader.classList.remove("active");
   $("viewManga")?.classList.remove("active");
   mangaStage.innerHTML = "";
@@ -7645,6 +7679,7 @@ mangaPrev.onclick = () => navigateManga(-1);
 mangaNext.onclick = () => navigateManga(1);
 mangaZoomOut.onclick = () => setMangaZoom(mangaState.zoom - 0.1);
 mangaZoomIn.onclick = () => setMangaZoom(mangaState.zoom + 0.1);
+mangaFullscreen.onclick = () => toggleFullscreen(mangaReader);
 mangaClose.onclick = closeMangaReader;
 mangaStage.addEventListener("scroll", updateMangaIndexFromScroll);
 

@@ -146,6 +146,17 @@ export function installInterface() {
           list[0].focus();
         }
       }
+      if (
+        top?.id === "mangaReader" &&
+        top === document.fullscreenElement &&
+        e.key === "Escape"
+      ) {
+        if (e.target.closest("#mtConfirm[open]")) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        top.querySelector("#mangaFullscreen").click();
+        return;
+      }
       if (top && e.key === "Escape") {
         e.preventDefault();
         e.stopImmediatePropagation();

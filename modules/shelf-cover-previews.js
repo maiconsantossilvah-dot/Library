@@ -37,7 +37,9 @@ export function createShelfCoverPreviews({ getSource, getBlob }) {
       if (!request.users || getSource(source.id)?.key !== source.key) return "";
       const blob = await getBlob(source, signal);
       signal.throwIfAborted();
-      const bitmap = await createImageBitmap(blob);
+      const bitmap = await createImageBitmap(blob, {
+        imageOrientation: "from-image",
+      });
       try {
         if (signal.aborted || getSource(source.id)?.key !== source.key)
           return "";

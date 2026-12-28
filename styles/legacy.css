@@ -4979,6 +4979,13 @@ html[data-concealed="true"] body > :not(#privacyScreen) {
   padding: 18px 14px 48px;
   scroll-behavior: smooth;
 }
+.manga-reader:fullscreen .manga-toolbar {
+  min-height: 0;
+  padding-block: 6px;
+}
+.manga-reader:fullscreen .manga-stage {
+  padding-block-start: 8px;
+}
 .manga-page-single,
 .manga-page-stack {
   margin: 0 auto;

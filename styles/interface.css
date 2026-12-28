@@ -842,7 +842,8 @@ textarea:focus-visible {
   width: 100%;
   height: 100%;
   border-radius: 0;
-  object-fit: cover;
+  image-orientation: from-image;
+  object-fit: contain;
 }
 .manga-shelf .folder-card-cover > span:first-child svg {
   width: 32px;
