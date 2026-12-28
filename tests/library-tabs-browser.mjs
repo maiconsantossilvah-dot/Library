@@ -462,16 +462,15 @@ try {
     const addFolder = (id, name, parentId) =>
       store.setDoc(store.doc(db, "vault_folders", id), { name, parentId });
     await addFolder("manga-shelf", "Mangás", null);
-    for (let number = 1; number <= 5; number++)
+    for (let number = 1; number <= 56; number++)
       await addFolder(
         "shelf-volume-" + number,
-        "Volume " + number,
+        "Volume " + String(number).padStart(2, "0"),
         "manga-shelf",
       );
     await addFolder("shelf-chapter", "Capítulo 1", "shelf-volume-1");
     await addFolder("shelf-extras", "Extras", "shelf-chapter");
-    await store.setDoc(store.doc(db, "vault_files", "shelf-cover"), {
-      folderId: "shelf-chapter",
+    const coverFixture = {
       name: "01.png",
       fileType: "image",
       provider: "google-drive",
@@ -479,6 +478,15 @@ try {
       driveFileId: "test-shelf-cover",
       driveThumbnailLink:
         "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR9kAAAAASUVORK5CYII=",
+    };
+    await store.setDoc(store.doc(db, "vault_files", "shelf-cover"), {
+      ...coverFixture,
+      folderId: "shelf-chapter",
+    });
+    await store.setDoc(store.doc(db, "vault_files", "shelf-cover-next"), {
+      ...coverFixture,
+      driveFileId: "test-shelf-cover-next",
+      folderId: "shelf-volume-26",
     });
   });
   const setSubfolderLayout = async (folder, value) => {
@@ -502,7 +510,7 @@ try {
   assert.equal(await columns(), 5);
   const volume = shelfGrid
     .locator(".folder-card")
-    .filter({ hasText: "Volume 1" });
+    .filter({ hasText: "Volume 01" });
   await volume.locator('[data-shelf-cover-id="shelf-cover"] img').waitFor();
   const cover = await volume.locator(".folder-card-cover").boundingBox();
   assert.ok(cover && Math.abs(cover.width / cover.height - 5 / 7) < 0.02);
@@ -516,12 +524,69 @@ try {
   assert.equal(await columns(), 2);
   await page.setViewportSize({ width: 1380, height: 900 });
 
+  const shelfPager = pane().getByRole("navigation", {
+    name: "Paginação da Estante de mangás",
+  });
+  const previousPage = shelfPager.getByRole("button", { name: "Anterior" });
+  const nextPage = shelfPager.getByRole("button", { name: "Próxima" });
+  const shelfNames = () =>
+    shelfGrid.locator(".folder-card-name").allTextContents();
+  const titles = (first, count) =>
+    Array.from(
+      { length: count },
+      (_, i) => "Volume " + String(first + i).padStart(2, "0"),
+    );
+  await shelfPager.getByText("Página 1 de 3").waitFor();
+  assert.ok(await previousPage.isDisabled());
+  assert.deepEqual(await shelfNames(), titles(1, 25));
+  assert.equal(
+    await shelfGrid.locator('[data-shelf-cover-id="shelf-cover-next"]').count(),
+    0,
+  );
+  await nextPage.click();
+  await shelfPager.getByText("Página 2 de 3").waitFor();
+  assert.deepEqual(await shelfNames(), titles(26, 25));
+  assert.equal(
+    await shelfGrid.locator('[data-shelf-cover-id="shelf-cover"]').count(),
+    0,
+  );
+  assert.equal(
+    await shelfGrid.locator('[data-shelf-cover-id="shelf-cover-next"]').count(),
+    1,
+  );
+  assert.equal(
+    await page.locator("#content").evaluate((node) => node.scrollTop),
+    0,
+  );
+  await nextPage.click();
+  await shelfPager.getByText("Página 3 de 3").waitFor();
+  assert.deepEqual(await shelfNames(), titles(51, 6));
+  assert.ok(await nextPage.isDisabled());
+  await page.reload();
+  await shelfPager.getByText("Página 3 de 3").waitFor();
+  assert.deepEqual(await shelfNames(), titles(51, 6));
+
   await page.locator("#toolsPanelToggle").click();
   await page.locator('[data-category="views"]').click();
   await page.locator("#viewFolders").click();
-  await pane().locator('[data-pane-part="grid"].manga-shelf').waitFor();
+  const shelfFoldersOnly = pane().locator(
+    '[data-pane-part="grid"].manga-shelf',
+  );
+  await shelfFoldersOnly.waitFor();
+  await previousPage.click();
+  await shelfPager.getByText("Página 2 de 3").waitFor();
+  assert.deepEqual(
+    await shelfFoldersOnly.locator(".folder-card-name").allTextContents(),
+    titles(26, 25),
+  );
+  assert.equal(
+    await pane().locator('[data-pane-part="more"]').isVisible(),
+    false,
+  );
   await page.locator("#viewGrid").click();
-  await folderIn("Volume 1").click();
+  await previousPage.click();
+  await folderIn("Volume 01").click();
+  assert.equal(await shelfPager.isVisible(), false);
   await page.reload();
   await shelfGrid
     .getByRole("button", { name: "Capítulo 1", exact: true })

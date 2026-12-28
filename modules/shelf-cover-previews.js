@@ -116,8 +116,17 @@ export function createShelfCoverPreviews({ getSource, getBlob }) {
 
             const request = requestCover(source);
             request.users++;
-            const unsubscribe = () => {
-              if (subscriptions.delete(unsubscribe)) request.users--;
+            const unsubscribe = (abortUnused = false) => {
+              if (!subscriptions.delete(unsubscribe)) return;
+              request.users--;
+              if (
+                abortUnused &&
+                !request.users &&
+                requests.get(source.key) === request
+              ) {
+                requests.delete(source.key);
+                request.controller.abort();
+              }
             };
             subscriptions.add(unsubscribe);
             void request.ready.then((url) => {
@@ -136,10 +145,10 @@ export function createShelfCoverPreviews({ getSource, getBlob }) {
       );
 
       covers.forEach((cover) => observer.observe(cover));
-      return () => {
+      return ({ abortUnused = false } = {}) => {
         disposed = true;
         observer.disconnect();
-        subscriptions.forEach((unsubscribe) => unsubscribe());
+        subscriptions.forEach((unsubscribe) => unsubscribe(abortUnused));
       };
     },
 

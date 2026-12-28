@@ -30,6 +30,9 @@ function location(value = {}) {
     scrollTop: Number.isFinite(value.scrollTop)
       ? Math.max(0, value.scrollTop)
       : 0,
+    shelfPage: Number.isSafeInteger(value.shelfPage)
+      ? Math.max(1, value.shelfPage)
+      : 1,
     visibleLimit: Number.isSafeInteger(value.visibleLimit)
       ? Math.max(PAGE_SIZE, value.visibleLimit)
       : PAGE_SIZE,

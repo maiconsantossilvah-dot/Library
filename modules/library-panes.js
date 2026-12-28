@@ -22,6 +22,11 @@ export function installLibraryPanes(host, scrollArea, api) {
       folders: part("folders"),
       folderGrid: part("folder-grid"),
       folderCount: part("folder-count"),
+      shelfPagination: part("shelf-pagination"),
+      shelfPrevious: part("shelf-previous"),
+      shelfNext: part("shelf-next"),
+      shelfPageStatus: part("shelf-page"),
+      shelfPage: 1,
       heading: part("heading"),
       empty: part("empty"),
       emptyTitle: part("empty-title"),
@@ -64,6 +69,12 @@ export function installLibraryPanes(host, scrollArea, api) {
     pane.more.onclick = () => {
       if (pane.tab) api.more(pane.tab);
     };
+    const changeShelfPage = (offset) => {
+      if (pane.tab && !pane.shelfPagination.hidden)
+        api.shelfPage(pane.tab, pane.shelfPage + offset);
+    };
+    pane.shelfPrevious.onclick = () => changeShelfPage(-1);
+    pane.shelfNext.onclick = () => changeShelfPage(1);
     pane.back.onclick = () => api.navigate("back", pane.tab);
     pane.forward.onclick = () => api.navigate("forward", pane.tab);
     pane.up.onclick = () => api.navigate("up", pane.tab);
@@ -144,7 +155,12 @@ export function installLibraryPanes(host, scrollArea, api) {
     pane.up.disabled = !api.canGoUp(tab);
   }
 
-  function sync(tabs, activeId, render, { preserve = false } = {}) {
+  function sync(
+    tabs,
+    activeId,
+    render,
+    { preserve = false, refreshTabId } = {},
+  ) {
     const wasSplit = split;
     split = tabs.length === 2;
     host.classList.toggle("is-split", split);
@@ -181,8 +197,12 @@ export function installLibraryPanes(host, scrollArea, api) {
       pane.element.style.order = 2 * index;
       pane.element.dataset.position = String(index);
       updateNavigation(pane, activeId);
-      if (pane !== source && (!preserve || !sameTab || split !== wasSplit)) {
-        pane.dispose?.();
+      const refresh = tab.id === refreshTabId;
+      if (
+        pane !== source &&
+        (refresh || !preserve || !sameTab || split !== wasSplit)
+      ) {
+        pane.dispose?.({ abortUnused: refresh });
         render(pane, tab);
         restoreScroll.push(() => restorePosition(pane));
       } else if (!sameTab || split !== wasSplit) {

@@ -20,14 +20,18 @@ test("abas mantêm histórico, posição, preferências e ordem independentes", 
   const tabs = createLibraryTabs(null, { folderId: "fotos", viewMode: "list" });
   const first = tabs.active;
   first.scrollTop = 1200;
+  first.shelfPage = 3;
   first.sort = "name";
   tabs.navigate("praia");
   assert.equal(first.scrollTop, 0);
+  assert.equal(first.shelfPage, 1);
   tabs.travel("back");
   assert.equal(first.folderId, "fotos");
   assert.equal(first.scrollTop, 1200);
+  assert.equal(first.shelfPage, 3);
   const second = tabs.open("trabalho");
   tabs.navigate("projetos");
+  second.shelfPage = 4;
   tabs.activate(first.id);
   tabs.travel("forward");
   assert.equal(first.folderId, "praia");
@@ -61,6 +65,8 @@ test("abas mantêm histórico, posição, preferências e ordem independentes", 
     [second.id, first.id],
   );
   assert.equal(restored.active.back[0].folderId, "trabalho");
+  assert.equal(restored.active.shelfPage, 4);
+  assert.equal(restored.find(first.id).back[0].shelfPage, 3);
 
   restored.close(second.id);
   assert.equal(restored.active.id, first.id);

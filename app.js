@@ -2721,20 +2721,43 @@ function usesMangaShelf(folderId) {
   return false;
 }
 
-function renderFolderChildrenSection(pane, tab, mangaShelf) {
-  const children = shouldShowFolderChildren(tab)
-    ? getFolderChildren(tab.folderId).filter(folderMatchesSearch) : [];
-  pane.folders.hidden = children.length === 0;
-  pane.folderCount.textContent = String(children.length);
+const MANGA_SHELF_PAGE_SIZE = 25;
+
+function paginateMangaShelf(pane, tab, grid, folders) {
+  const pageCount = Math.max(1, Math.ceil(folders.length / MANGA_SHELF_PAGE_SIZE));
+  const page = Math.min(tab.shelfPage, pageCount);
+  pane.shelfPage = page;
+  pane.shelfPagination.hidden = pageCount === 1;
+  if (pageCount > 1) {
+    if (grid.nextElementSibling !== pane.shelfPagination) grid.after(pane.shelfPagination);
+    pane.shelfPrevious.disabled = page === 1;
+    pane.shelfNext.disabled = page === pageCount;
+    const status = `Página ${page} de ${pageCount}`;
+    if (pane.shelfPageStatus.textContent !== status) pane.shelfPageStatus.textContent = status;
+  }
+  const start = (page - 1) * MANGA_SHELF_PAGE_SIZE;
+  return folders.slice(start, start + MANGA_SHELF_PAGE_SIZE);
+}
+
+function changeMangaShelfPage(tab, page) {
+  tab.shelfPage = page;
+  tab.scrollTop = 0;
+  renderGrid({ preservePanes: true, refreshTabId: tab.id });
+  libraryPaneView?.get(tab.id)?.element.focus({ preventScroll: true });
+  persistNavigationMemory();
+}
+
+function renderFolderChildrenSection(pane, children, total, mangaShelf) {
+  pane.folders.hidden = total === 0;
+  pane.folderCount.textContent = String(total);
   pane.folderGrid.classList.toggle("manga-shelf", mangaShelf);
   pane.folderGrid.replaceChildren(...children.map((folder) =>
     makeFolderCard(folder, countFilesInFolder(folder.id), mangaShelf),
   ));
   hydrateDriveThumbnails(pane.folderGrid);
-  return children.length;
 }
 
-function renderGrid({ preservePanes = false } = {}) {
+function renderGrid({ preservePanes = false, refreshTabId } = {}) {
   renderDashboardVisibility();
   const scopeGrid = applyScopeAppearance();
   if (navState.section !== "files") {
@@ -2746,7 +2769,7 @@ function renderGrid({ preservePanes = false } = {}) {
   libraryTabBar?.render();
   const tab = libraryTabs.active;
   const restoreScroll = libraryPaneView?.sync(libraryTabs.visible, tab.id, (pane, state) =>
-    renderLibraryPane(pane, state, scopeGrid), { preserve: preservePanes });
+    renderLibraryPane(pane, state, scopeGrid), { preserve: preservePanes, refreshTabId });
   const pane = libraryPaneView?.get(tab.id);
   const contentFiles = pane?.files || getContentFiles(tab);
   if (!lightbox.classList.contains("active"))
@@ -2767,7 +2790,16 @@ function renderGrid({ preservePanes = false } = {}) {
 
 function renderLibraryPane(pane, tab, scopeGrid) {
   const mangaShelf = usesMangaShelf(tab.folderId);
-  const visibleSubfolders = renderFolderChildrenSection(pane, tab, mangaShelf);
+  const isFoldersView = tab.viewMode === "folders";
+  const showFolders = isFoldersView || shouldShowFolderChildren(tab);
+  const folders = showFolders ? getFolderChildren(tab.folderId).filter(folderMatchesSearch) : [];
+  const paginate = mangaShelf && showFolders;
+  if (!paginate) pane.shelfPagination.hidden = true;
+  const visibleFolders = paginate
+    ? paginateMangaShelf(pane, tab, isFoldersView ? pane.grid : pane.folderGrid, folders)
+    : folders;
+  renderFolderChildrenSection(pane, isFoldersView ? [] : visibleFolders,
+    isFoldersView ? 0 : folders.length, mangaShelf);
   const fileGrid = pane.grid;
   applyGridAppearance(fileGrid, tab, scopeGrid);
   fileGrid.replaceChildren();
@@ -2775,10 +2807,8 @@ function renderLibraryPane(pane, tab, scopeGrid) {
   pane.dispose = null;
   pane.files = getContentFiles(tab);
 
-  const isFoldersView = tab.viewMode === "folders";
   fileGrid.classList.toggle("manga-shelf", isFoldersView && mangaShelf);
-  const items = isFoldersView
-    ? getFolderChildren(tab.folderId).filter(folderMatchesSearch) : pane.files;
+  const items = isFoldersView ? visibleFolders : pane.files;
   const renderCard = isFoldersView
     ? (folder) => makeFolderCard(folder, countFilesInFolder(folder.id), mangaShelf)
     : (file) => makeFileCard(file, tab);
@@ -2786,7 +2816,7 @@ function renderLibraryPane(pane, tab, scopeGrid) {
     pane.dispose = mountVirtualCatalog(fileGrid, items, renderCard, hydrateDriveThumbnails);
   }
   if (!pane.dispose) {
-    const visibleItems = items.slice(0, tab.visibleLimit);
+    const visibleItems = isFoldersView && paginate ? items : items.slice(0, tab.visibleLimit);
     const timeline = tab.viewMode === "timeline" ||
       (tab.viewMode === "grid" && fileGrid.dataset.layout === "timeline");
     const elements = [];
@@ -2795,17 +2825,18 @@ function renderLibraryPane(pane, tab, scopeGrid) {
     fileGrid.append(...elements);
     hydrateDriveThumbnails(fileGrid);
   }
-  const remaining = items.length - tab.visibleLimit;
-  pane.heading.hidden = items.length === 0;
-  pane.heading.textContent = (isFoldersView ? "Pastas" : "Arquivos") + " · " + items.length;
-  updateEmptyState(pane, tab, items.length + visibleSubfolders);
+  const remaining = isFoldersView && paginate ? 0 : items.length - tab.visibleLimit;
+  const itemCount = isFoldersView ? folders.length : items.length;
+  pane.heading.hidden = itemCount === 0;
+  pane.heading.textContent = (isFoldersView ? "Pastas" : "Arquivos") + " · " + itemCount;
+  updateEmptyState(pane, tab, items.length + (isFoldersView ? 0 : folders.length));
   pane.more.style.display = !pane.dispose && remaining > 0 ? "inline-flex" : "none";
   if (remaining > 0) pane.more.textContent = "Carregar mais (" + Math.min(PAGE_SIZE, remaining) + ")";
   const stopCoverPreviews = mangaShelf && shelfCoverPreviews.observe(pane.element);
   if (stopCoverPreviews) {
     const disposeCatalog = pane.dispose;
-    pane.dispose = () => {
-      stopCoverPreviews();
+    pane.dispose = (options) => {
+      stopCoverPreviews(options);
       disposeCatalog?.();
     };
   }
@@ -10147,6 +10178,7 @@ libraryPaneView = installLibraryPanes($("libraryPanes"), $("content"), {
     renderGrid();
     persistNavigationMemory();
   },
+  shelfPage: changeMangaShelfPage,
   navigate: (command) => dispatchNavigation(command),
 });
 $("libraryBack").onclick = () => travelLibraryTab("back");

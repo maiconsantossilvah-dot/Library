@@ -792,6 +792,28 @@ textarea:focus-visible {
   align-items: start;
   gap: var(--vault-space-2);
 }
+.manga-shelf-pagination:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--vault-space-2);
+  margin: var(--vault-space-3) 0;
+}
+.manga-shelf-pagination .utility-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--vault-space-1);
+}
+.manga-shelf-pagination .utility-btn:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.manga-shelf-page {
+  color: var(--text2);
+  font: 500 13px/1.35 var(--font-body);
+  white-space: nowrap;
+}
 .manga-shelf .folder-card {
   gap: 0;
   padding: 0;
