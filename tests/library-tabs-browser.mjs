@@ -558,6 +558,31 @@ try {
     await page.locator("#content").evaluate((node) => node.scrollTop),
     0,
   );
+  const manga = folderIn("Volume 38");
+  const libraryContent = page.locator("#content");
+  await manga.scrollIntoViewIfNeeded();
+  const shelfOffset = await libraryContent.evaluate((node) => node.scrollTop);
+  assert.ok(shelfOffset > 0);
+  await manga.click();
+  assert.equal(await current(), "Volume 38");
+  await page
+    .locator("#breadcrumb")
+    .getByRole("button", { name: "Mangás", exact: true })
+    .click();
+  await shelfPager.getByText("Página 2 de 3").waitFor();
+  assert.equal(
+    await libraryContent.evaluate((node) => node.scrollTop),
+    shelfOffset,
+  );
+
+  await manga.click();
+  await page.locator("#libraryBack").click();
+  await shelfPager.getByText("Página 2 de 3").waitFor();
+  assert.equal(
+    await libraryContent.evaluate((node) => node.scrollTop),
+    shelfOffset,
+  );
+
   await nextPage.click();
   await shelfPager.getByText("Página 3 de 3").waitFor();
   assert.deepEqual(await shelfNames(), titles(51, 6));

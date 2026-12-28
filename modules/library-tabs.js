@@ -215,9 +215,12 @@ export function createLibraryTabs(saved, legacy) {
         tab.contentScope = "all";
         return false;
       }
+      const matchesFolder = (entry) => entry.folderId === next.folderId;
+      const remembered =
+        tab.back.findLast(matchesFolder) ?? tab.forward.findLast(matchesFolder);
       pushLocation(tab.back, tab);
       tab.forward.length = 0;
-      visit(tab, next);
+      visit(tab, remembered ?? next);
       return true;
     },
     travel(direction) {

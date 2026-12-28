@@ -78,6 +78,30 @@ test("abas mantêm histórico, posição, preferências e ordem independentes", 
   assert.ok(restored.reopen().back.length);
 });
 
+test("abrir uma pasta já visitada restaura a página e a rolagem", () => {
+  const tabs = createLibraryTabs(null, { folderId: "estante" });
+  Object.assign(tabs.active, { shelfPage: 3, scrollTop: 560 });
+  tabs.navigate("manga");
+  Object.assign(tabs.active, { shelfPage: 2, scrollTop: 215 });
+  tabs.navigate("capitulo");
+  tabs.navigate("estante");
+  assert.equal(tabs.active.shelfPage, 3);
+  assert.equal(tabs.active.scrollTop, 560);
+
+  tabs.travel("back");
+  assert.equal(tabs.active.folderId, "capitulo");
+  tabs.navigate("manga");
+  assert.equal(tabs.active.shelfPage, 2);
+  assert.equal(tabs.active.scrollTop, 215);
+
+  tabs.navigate("nova-pasta");
+  Object.assign(tabs.active, { shelfPage: 4, scrollTop: 700 });
+  tabs.travel("back");
+  tabs.navigate("nova-pasta");
+  assert.equal(tabs.active.shelfPage, 4);
+  assert.equal(tabs.active.scrollTop, 700);
+});
+
 test("abas indisponíveis usam fallback e o histórico fechado tem limite", () => {
   const tabs = createLibraryTabs({
     tabs: [
