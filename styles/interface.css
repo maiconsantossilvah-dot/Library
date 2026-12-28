@@ -780,7 +780,99 @@ textarea:focus-visible {
   background: transparent;
   color: var(--text2);
 }
-.catalog-grid[data-layout="grid"]:not(.list-view):not(.timeline-view):not(
+.manga-shelf {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(
+      min(100%, max(150px, calc((100% - 4 * var(--vault-space-2)) / 5))),
+      1fr
+    )
+  );
+  align-items: start;
+  gap: var(--vault-space-2);
+}
+.manga-shelf .folder-card {
+  gap: 0;
+  padding: 0;
+  border-color: var(--border);
+  border-radius: var(--vault-radius-sm);
+  content-visibility: visible;
+}
+.manga-shelf .folder-card:is(:hover, :focus-within) {
+  border-color: var(--accent);
+}
+.manga-shelf .folder-card-cover {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  aspect-ratio: 5 / 7;
+  overflow: hidden;
+  background: var(--bg3);
+}
+.manga-shelf .folder-card-cover.has-cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  object-fit: cover;
+}
+.manga-shelf .folder-card-cover > span:first-child svg {
+  width: 32px;
+  height: 32px;
+}
+.manga-shelf .folder-card-inner {
+  padding: 5px var(--vault-space-2);
+  background: var(--surface);
+}
+.manga-shelf .folder-card-name {
+  display: -webkit-box;
+  min-height: 2lh;
+  line-height: 1.25;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.manga-shelf :is(.folder-card-count, .folder-card-tags) {
+  display: none;
+}
+.manga-shelf :is(.folder-card-cover-btn, .folder-card-menu-btn),
+.manga-shelf .folder-card-cover .folder-card-account {
+  position: absolute;
+  z-index: 1;
+  background: var(--bg);
+  color: var(--text);
+}
+.manga-shelf .folder-card-cover .folder-card-account {
+  inset: 6px auto auto 6px;
+  max-width: calc(100% - 86px);
+  padding: 3px 5px;
+  border-radius: var(--vault-radius-sm);
+}
+.manga-shelf .folder-card-cover-btn {
+  inset: 6px 40px auto auto;
+  min-height: 28px;
+  opacity: 1;
+}
+.manga-shelf .folder-card-menu-btn {
+  top: 6px;
+  right: 6px;
+}
+@media (hover: hover) {
+  .manga-shelf .folder-card:not(:hover, :focus-within)
+    :is(.folder-card-cover-btn, .folder-card-menu-btn, .folder-card-account) {
+    opacity: 0;
+  }
+}
+
+.catalog-grid[data-layout="grid"]:not(.manga-shelf):not(.list-view):not(.timeline-view):not(
     .gallery-view
   ) {
   grid-template-columns: repeat(

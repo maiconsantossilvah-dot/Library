@@ -454,10 +454,89 @@ try {
   await ctrl("w");
   assert.equal(await tabs().count(), 1);
   assert.equal(await current(), "Biblioteca");
+  // Enable a shelf in the folder menu, then check both the layout and inheritance.
+  await page.setViewportSize({ width: 1380, height: 900 });
+  await page.evaluate(async () => {
+    const store = await import("/fixture/modules/local-store.js");
+    const db = await store.openLocalStore();
+    const addFolder = (id, name, parentId) =>
+      store.setDoc(store.doc(db, "vault_folders", id), { name, parentId });
+    await addFolder("manga-shelf", "Mangás", null);
+    for (let number = 1; number <= 5; number++)
+      await addFolder(
+        "shelf-volume-" + number,
+        "Volume " + number,
+        "manga-shelf",
+      );
+    await addFolder("shelf-chapter", "Capítulo 1", "shelf-volume-1");
+    await addFolder("shelf-extras", "Extras", "shelf-chapter");
+    await store.setDoc(store.doc(db, "vault_files", "shelf-cover"), {
+      folderId: "shelf-chapter",
+      name: "01.png",
+      fileType: "image",
+      url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR9kAAAAASUVORK5CYII=",
+    });
+  });
+  const setSubfolderLayout = async (folder, value) => {
+    await folderIn(folder).click({ button: "right" });
+    await page.locator("#folderActionLayout").click();
+    await page.locator('[data-field="subfolderLayout"]').selectOption(value);
+    await page.locator("#formModalConfirm").click();
+  };
+  const shelfGrid = pane().locator(
+    '[data-pane-part="folder-grid"].manga-shelf',
+  );
+  const columns = () =>
+    shelfGrid.evaluate(
+      (grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length,
+    );
+  await folderIn("Mangás").waitFor();
+  await setSubfolderLayout("Mangás", "manga");
+  assert.equal(await shelfGrid.count(), 0);
+  await folderIn("Mangás").click();
+  await shelfGrid.waitFor();
+  assert.equal(await columns(), 5);
+  const volume = shelfGrid
+    .locator(".folder-card")
+    .filter({ hasText: "Volume 1" });
+  await volume.locator(".folder-card-cover img").waitFor();
+  const cover = await volume.locator(".folder-card-cover").boundingBox();
+  assert.ok(cover && Math.abs(cover.width / cover.height - 5 / 7) < 0.02);
+  assert.equal(
+    await volume
+      .locator(".folder-card-name")
+      .evaluate((title) => getComputedStyle(title).textAlign),
+    "center",
+  );
+  await page.setViewportSize({ width: 390, height: 800 });
+  assert.equal(await columns(), 2);
+  await page.setViewportSize({ width: 1380, height: 900 });
+
+  await page.locator("#toolsPanelToggle").click();
+  await page.locator('[data-category="views"]').click();
+  await page.locator("#viewFolders").click();
+  await pane().locator('[data-pane-part="grid"].manga-shelf').waitFor();
+  await page.locator("#viewGrid").click();
+  await folderIn("Volume 1").click();
+  await page.reload();
+  await shelfGrid
+    .getByRole("button", { name: "Capítulo 1", exact: true })
+    .waitFor();
+  await setSubfolderLayout("Capítulo 1", "standard");
+  await folderIn("Capítulo 1").click();
+  await folderIn("Extras").waitFor();
+  assert.equal(await shelfGrid.count(), 0);
+  await page.locator("#libraryBack").click();
+  await setSubfolderLayout("Capítulo 1", "");
+  await folderIn("Capítulo 1").click();
+  await shelfGrid
+    .getByRole("button", { name: "Extras", exact: true })
+    .waitFor();
+
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ one, many, after, milliseconds }));
   console.log(
-    "Chrome: abas, histórico, sessão, reordenação, transferências e visualização dividida aprovados.",
+    "Chrome: abas, histórico, sessão, reordenação, transferências, visualização dividida e estante de mangás aprovados.",
   );
 } finally {
   await browser?.close();

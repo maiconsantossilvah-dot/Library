@@ -1934,15 +1934,30 @@ async function editFolderLinks(folder) {
 }
 
 async function editFolderLayout(folder) {
+  const layout = folder.grid?.layout || "";
+  const aspect = folder.grid?.aspect || "";
   const values = await openFieldsDialog({
     title: `Aparência: ${folder.name}`,
     fields: [
       {
-        name: "layout",
-        label: "Layout",
+        name: "subfolderLayout",
+        label: "Visual das subpastas",
         type: "select",
-        value: folder.grid?.layout || "grid",
+        value: ["manga", "standard"].includes(folder.subfolderLayout)
+          ? folder.subfolderLayout : "",
         options: [
+          { value: "", label: "Herdar da pasta pai" },
+          { value: "manga", label: "Estante de mangás" },
+          { value: "standard", label: "Padrão" },
+        ],
+      },
+      {
+        name: "layout",
+        label: "Layout dos arquivos",
+        type: "select",
+        value: layout,
+        options: [
+          { value: "", label: "Herdar do escopo" },
           { value: "grid", label: "Grade" },
           { value: "masonry", label: "Masonry" },
           { value: "timeline", label: "Linha do tempo" },
@@ -1950,10 +1965,11 @@ async function editFolderLayout(folder) {
       },
       {
         name: "aspect",
-        label: "Proporção",
+        label: "Proporção das miniaturas dos arquivos",
         type: "select",
-        value: folder.grid?.aspect || "original",
+        value: aspect,
         options: [
+          { value: "", label: "Herdar do escopo" },
           { value: "square", label: "Quadrada" },
           { value: "original", label: "Original" },
           { value: "portrait", label: "4:5" },
@@ -1961,20 +1977,27 @@ async function editFolderLayout(folder) {
       },
       {
         name: "clear",
-        label: "Herdar aparência do escopo",
+        label: "Restaurar aparência dos arquivos do escopo",
         type: "checkbox",
         value: false,
       },
     ],
   });
-  if (values) {
-    await updateDoc(doc(db, "vault_folders", folder.id), {
-      grid: values.clear
-        ? null
-        : { layout: values.layout, aspect: values.aspect },
-    });
-    applyScopeAppearance();
+  if (!values) return;
+
+  const changes = { subfolderLayout: values.subfolderLayout || null };
+  if (values.clear) {
+    changes.grid = null;
+  } else if (values.layout !== layout || values.aspect !== aspect) {
+    const grid = { ...getFolder(folder.id)?.grid };
+    for (const [key, previous] of Object.entries({ layout, aspect })) {
+      if (values[key] === previous) continue;
+      if (values[key]) grid[key] = values[key];
+      else delete grid[key];
+    }
+    changes.grid = Object.keys(grid).length ? grid : null;
   }
+  await updateDoc(doc(db, "vault_folders", folder.id), changes);
 }
 
 // ??? Sidebar folder list ??????????????????????????????????
@@ -2665,13 +2688,26 @@ function shouldShowFolderChildren(tab) {
     !Object.values(advancedFilters).some(Boolean);
 }
 
-function renderFolderChildrenSection(pane, tab) {
+function usesMangaShelf(folderId) {
+  const visited = new Set();
+  let folder = getFolder(folderId);
+  while (folder && !visited.has(folder.id)) {
+    if (folder.subfolderLayout === "manga") return true;
+    if (folder.subfolderLayout === "standard") return false;
+    visited.add(folder.id);
+    folder = getFolder(folder.parentId);
+  }
+  return false;
+}
+
+function renderFolderChildrenSection(pane, tab, mangaShelf) {
   const children = shouldShowFolderChildren(tab)
     ? getFolderChildren(tab.folderId).filter(folderMatchesSearch) : [];
   pane.folders.hidden = children.length === 0;
   pane.folderCount.textContent = String(children.length);
+  pane.folderGrid.classList.toggle("manga-shelf", mangaShelf);
   pane.folderGrid.replaceChildren(...children.map((folder) =>
-    makeFolderCard(folder, countFilesInFolder(folder.id)),
+    makeFolderCard(folder, countFilesInFolder(folder.id), mangaShelf),
   ));
   hydrateDriveThumbnails(pane.folderGrid);
   return children.length;
@@ -2709,7 +2745,8 @@ function renderGrid({ preservePanes = false } = {}) {
 }
 
 function renderLibraryPane(pane, tab, scopeGrid) {
-  const visibleSubfolders = renderFolderChildrenSection(pane, tab);
+  const mangaShelf = usesMangaShelf(tab.folderId);
+  const visibleSubfolders = renderFolderChildrenSection(pane, tab, mangaShelf);
   const fileGrid = pane.grid;
   applyGridAppearance(fileGrid, tab, scopeGrid);
   fileGrid.replaceChildren();
@@ -2718,10 +2755,11 @@ function renderLibraryPane(pane, tab, scopeGrid) {
   pane.files = getContentFiles(tab);
 
   const isFoldersView = tab.viewMode === "folders";
+  fileGrid.classList.toggle("manga-shelf", isFoldersView && mangaShelf);
   const items = isFoldersView
     ? getFolderChildren(tab.folderId).filter(folderMatchesSearch) : pane.files;
   const renderCard = isFoldersView
-    ? (folder) => makeFolderCard(folder, countFilesInFolder(folder.id))
+    ? (folder) => makeFolderCard(folder, countFilesInFolder(folder.id), mangaShelf)
     : (file) => makeFileCard(file, tab);
   if (items.length > 180 && tab.viewMode === "grid" && fileGrid.dataset.layout === "grid") {
     pane.dispose = mountVirtualCatalog(fileGrid, items, renderCard, hydrateDriveThumbnails);
@@ -3911,10 +3949,9 @@ function docIcon(name) {
 }
 
 // ??? Folder Card ??????????????????????????????????????????
-function makeFolderCard(folder, count) {
+function makeFolderCard(folder, count, mangaShelf) {
   const card = document.createElement("div");
   card.className = "folder-card";
-  const hasChildren = getFolderChildren(folder.id).length > 0;
   const coverCandidate = folder.coverFileId
     ? fileById.get(folder.coverFileId)
     : null;
@@ -3929,7 +3966,7 @@ function makeFolderCard(folder, count) {
     (recordAccountSlot(folder) === activeAccountView ||
     activeAccountView === "all"
       ? folder.customCover
-      : "") || (coverFile ? folderCoverUrl(coverFile) : "");
+      : "") || (coverFile ? folderCoverUrl(coverFile, mangaShelf) : "");
   const coverRatio =
     coverFile?.width && coverFile?.height
       ? `${coverFile.width} / ${coverFile.height}`
@@ -3991,8 +4028,8 @@ function getFolderPathLabel(folderId) {
     .join(" / ");
 }
 
-function folderCoverUrl(file) {
-  return mediaThumbUrl(file, 520, 260);
+function folderCoverUrl(file, portrait = false) {
+  return mediaThumbUrl(file, 520, portrait ? 728 : 260);
 }
 
 function getAutomaticFolderCover(folderId) {
