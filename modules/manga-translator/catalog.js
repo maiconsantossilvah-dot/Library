@@ -152,7 +152,7 @@ for (const [model, { revision, assets }] of Object.entries(models)) {
 }
 export { files };
 export const version =
-  "layout-1/tess6-int/transformers3.8.1-q8/" +
+  "layout-2/tess6-int/transformers3.8.1-q8/" +
   Object.values(models)
     .map((m) => m.revision.slice(0, 12))
     .join("/");

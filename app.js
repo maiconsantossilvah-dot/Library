@@ -274,6 +274,7 @@ let mangaState = {
   pages: [],
   index: 0,
   mode: localStorage.getItem("vault_manga_mode") || "horizontal",
+  rtl: localStorage.getItem("vault_manga_direction") === "rtl",
   zoom: Number(localStorage.getItem("vault_manga_zoom") || "1"),
   fit: localStorage.getItem("vault_manga_fit") || "width",
 };
@@ -432,6 +433,7 @@ const mangaModeHorizontal = $("mangaModeHorizontal");
 const mangaModeVertical = $("mangaModeVertical");
 const mangaPrev = $("mangaPrev");
 const mangaNext = $("mangaNext");
+const mangaReadingDirection = $("mangaReadingDirection");
 const mangaZoomIn = $("mangaZoomIn");
 const mangaZoomOut = $("mangaZoomOut");
 const mangaFullscreen = $("mangaFullscreen");
@@ -7195,12 +7197,19 @@ document.onkeydown = (e) => {
       closeMangaReader();
       return;
     }
-    if (["ArrowRight", "ArrowDown", " "].includes(e.key)) {
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      const rtl = mangaState.mode === "horizontal" && mangaState.rtl;
+      const forward = e.key === (rtl ? "ArrowLeft" : "ArrowRight");
+      navigateManga(forward ? 1 : -1);
+      return;
+    }
+    if (e.key === "ArrowDown" || e.key === " ") {
       e.preventDefault();
       navigateManga(1);
       return;
     }
-    if (["ArrowLeft", "ArrowUp"].includes(e.key)) {
+    if (e.key === "ArrowUp") {
       e.preventDefault();
       navigateManga(-1);
       return;
@@ -7429,6 +7438,11 @@ function updateMangaControls() {
   $("mangaFit").value = mangaState.fit || "width";
   mangaZoomOut.disabled = mangaState.zoom <= 0.1;
   mangaZoomIn.disabled = mangaState.zoom >= 4;
+  const horizontal = mangaState.mode === "horizontal";
+  mangaReader.toggleAttribute("data-manga-rtl", horizontal && mangaState.rtl);
+  mangaReadingDirection.hidden = !horizontal;
+  mangaReadingDirection.setAttribute("aria-pressed", String(mangaState.rtl));
+  mangaReadingDirection.textContent = mangaState.rtl ? "D → E" : "E → D";
 }
 
 $("mangaFit").onchange = (event) => {
@@ -7680,6 +7694,11 @@ function closeMangaReader() {
 
 mangaModeHorizontal.onclick = () => setMangaMode("horizontal");
 mangaModeVertical.onclick = () => setMangaMode("vertical");
+mangaReadingDirection.onclick = () => {
+  mangaState.rtl = !mangaState.rtl;
+  localStorage.setItem("vault_manga_direction", mangaState.rtl ? "rtl" : "ltr");
+  updateMangaControls();
+};
 mangaPrev.onclick = () => navigateManga(-1);
 mangaNext.onclick = () => navigateManga(1);
 mangaZoomOut.onclick = () => setMangaZoom(mangaState.zoom - 0.1);

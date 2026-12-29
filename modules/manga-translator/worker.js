@@ -17,7 +17,7 @@ self.onmessage = async ({ data }) => {
     answer = null;
     return;
   }
-  const { blob, width, height, quality, small, source, target } = data;
+  const { blob, width, height, quality, small, source, target, hint } = data;
   try {
     if (source === target)
       throw Error("A origem e o destino são iguais. Escolha outro idioma.");
@@ -30,9 +30,15 @@ self.onmessage = async ({ data }) => {
       ...ocrLanguages[source],
       ...resources(steps),
     ]);
-    const result = await recognize(blob, source, quality, small, width, height);
-    if (result.source === target)
-      throw Error("A origem e o destino são iguais. Escolha outro idioma.");
+    const result = await recognize(
+      blob,
+      source,
+      quality,
+      small,
+      width,
+      height,
+      hint,
+    );
     await translate(result.regions, result.source, target);
     self.postMessage({ type: "done", result });
   } catch (error) {

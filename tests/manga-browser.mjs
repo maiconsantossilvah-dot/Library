@@ -47,6 +47,15 @@ const server = http.createServer(async (req, res) => {
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const base = "http://127.0.0.1:" + server.address().port;
 const langs = ["en", "ja", "zh-Hans", "zh-Hant", "ko"];
+const baseline = process.argv.includes("--baseline");
+const measurements = [];
+const expectedOCR = [
+  "Hello, my friend! How are you? Thank you very much!",
+  "こんにちは 元気ですか",
+  "你好吗 谢谢你",
+  "你好嗎 謝謝你",
+  "안녕하세요 감사합니다!",
+];
 const browser = await chromium.launch({
   channel: process.env.CHROME_CHANNEL || "chrome",
   args: process.argv.includes("--gpu") ? [] : ["--disable-gpu"],
@@ -54,8 +63,31 @@ const browser = await chromium.launch({
 const context = await browser.newContext({
   viewport: { width: 1340, height: 900 },
 });
+if (process.env.MANGA_ASSETS)
+  await context.route(/^https?:\/\//, (route) =>
+    route
+      .request()
+      .url()
+      .startsWith(base + "/")
+      ? route.continue()
+      : route.abort(),
+  );
 const page = await context.newPage();
 const errors = [];
+const providers = new Set();
+await page.exposeFunction("reportMangaProvider", (provider) => {
+  providers.add(provider);
+});
+await page.addInitScript(() => {
+  document.addEventListener("DOMContentLoaded", () => {
+    const status = document.querySelector("#mtStatus");
+    if (!status) return;
+    new MutationObserver(() => {
+      const label = status.textContent.match(/Carregando tradução · (WebGPU|WebAssembly)/);
+      if (label) void window.reportMangaProvider(label[1]);
+    }).observe(status, { childList: true });
+  }, { once: true });
+});
 page.on("pageerror", (e) => {
   errors.push(e.message);
   console.error(e.message);
@@ -108,6 +140,67 @@ async function translate() {
   await waitStatus("concluída|falha|nenhum texto|indisponível");
   assert.match(await status(), /concluída/);
 }
+async function measure(index) {
+  const start = performance.now();
+  await translate();
+  if (!process.env.MANGA_METRICS) return;
+  const milliseconds = Math.round(performance.now() - start);
+  const regions = await page.evaluate(
+    async ({ image, language }) => {
+      const db = await new Promise((resolve, reject) => {
+        const open = indexedDB.open("vault_manga_translations_v1");
+        open.onsuccess = () => resolve(open.result);
+        open.onerror = () => reject(open.error);
+      });
+      try {
+        return await new Promise((resolve, reject) => {
+          const tx = db.transaction("pages", "readonly");
+          const req = tx.objectStore("pages").index("image").getAll(image);
+          req.onerror = () => reject(req.error);
+          req.onsuccess = () =>
+            resolve(
+              req.result.find(
+                (row) => row.language === language && row.target === "pt-BR",
+              ).regions,
+            );
+        });
+      } finally {
+        db.close();
+      }
+    },
+    { image: "page" + index, language: langs[index] },
+  );
+  const normal = (text) => [
+    ...text
+      .normalize("NFKC")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{M}\p{N}]/gu, ""),
+  ];
+  const expected = normal(expectedOCR[index]);
+  const ocr = regions.map(({ text }) => text).join(" ");
+  let previous = Array.from({ length: expected.length + 1 }, (_, i) => i);
+  for (const [i, ch] of normal(ocr).entries()) {
+    const row = [i + 1];
+    for (const [j, ref] of expected.entries())
+      row.push(
+        Math.min(
+          previous[j + 1] + 1,
+          row[j] + 1,
+          previous[j] + Number(ch !== ref),
+        ),
+      );
+    previous = row;
+  }
+  measurements.push({
+    language: langs[index],
+    milliseconds,
+    characters: expected.length,
+    edits: previous.at(-1),
+    regions: regions.length,
+    ocr,
+    translations: regions.map(({ translation }) => translation || ""),
+  });
+}
 async function alignment() {
   const coords = await page.evaluate(() => {
     const img = document
@@ -147,6 +240,8 @@ try {
       }
       ctx.lineWidth = 5;
       ctx.strokeStyle = "black";
+      const mixed = lang === "mixed";
+      if (mixed) lang = "ja";
       const vertical = lang === "ja" || lang.startsWith("zh");
       ctx.fillStyle = "white";
       ctx.beginPath();
@@ -206,6 +301,13 @@ try {
           ctx.fillText("Thank you very much!", 400, 716);
         }
       }
+      if (mixed) {
+        ctx.fillStyle = "white";
+        ctx.fillRect(98, 650, 604, 136);
+        ctx.fillStyle = "black";
+        ctx.font = "bold 40px Arial";
+        ctx.fillText("See you tomorrow!", 400, 715);
+      }
       return canvas.toDataURL();
     }
     localStorage.setItem(
@@ -232,6 +334,15 @@ try {
     }
     add("vault_folders", "test", { name: "Capítulo 1" });
     add("vault_folders", "second", { name: "Capítulo 2" });
+    add("vault_folders", "mixed", { name: "Idiomas juntos" });
+    add("vault_files", "mixed-page", {
+      name: "Misto.png",
+      fileType: "image",
+      folderId: "mixed",
+      url: fixture("mixed"),
+      width: 800,
+      height: 930,
+    });
     const english = fixture("en");
     for (let i = 1; i <= 4; i++)
       add("vault_files", "extra" + i, {
@@ -265,6 +376,7 @@ try {
   await page.goto(base + "/Library/");
 
   await reader();
+  await select("mtSource", "en");
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
   await click("mtPage");
   await page.waitForSelector("#mtConfirm[open]");
@@ -287,11 +399,46 @@ try {
         await cache.put(url, res);
       }
     }, files);
-  await translate();
+  await measure(0);
   const original = await page.locator(".mt-cover").first().textContent();
   console.log("en", original);
   assert.match(original, /amigo/i);
   assert.match(original, /como/i);
+  if (!baseline) {
+    await click("mangaTranslationView");
+    assert.equal(await page.locator(".mt-region").count(), 0);
+    await click("mangaTranslationView");
+    await click("mangaFullscreen");
+    await page.waitForFunction(
+      () => document.fullscreenElement?.id === "mangaReader",
+    );
+    const overlay = page.locator(".mt-region").first();
+    assert.ok(
+      await overlay.evaluate(
+        (button) => Number.parseFloat(getComputedStyle(button).fontSize) >= 12,
+      ),
+    );
+    await click("mangaFullscreen");
+    await page.waitForFunction(() => !document.fullscreenElement);
+    const smallBox = await page.addStyleTag({
+      content: "#mangaStage .mt-cover:first-child { max-height: 8px !important; }",
+    });
+    await click("mangaTranslationView");
+    await click("mangaTranslationView");
+    await overlay.and(page.locator(".mt-compact")).waitFor();
+    await overlay.press("Enter");
+    assert.match(await page.textContent("#mtDialogues"), /Olá, meu amigo!/i);
+    await smallBox.evaluate((style) => style.remove());
+    await click("mangaTranslationView");
+    await click("mangaTranslationView");
+    await page.locator("#mtGlossaryDetails summary").click();
+    await page.fill("#mtGlossary", "amigo = colega");
+    await click("mtApplyGlossary");
+    assert.match(await overlay.textContent(), /colega/i);
+    await page.fill("#mtGlossary", "");
+    await click("mtApplyGlossary");
+    assert.match(await overlay.textContent(), /amigo/i);
+  }
   if (process.env.MANGA_SCREENSHOT)
     await page.screenshot({
       path: process.env.MANGA_SCREENSHOT + ".desktop.png",
@@ -341,7 +488,7 @@ try {
     if (index) {
       await click("mangaNext");
       await select("mtSource", lang);
-      await translate();
+      await measure(index);
     }
     const texts = await page.locator(".mt-cover").allTextContents();
     console.log(lang, texts);
@@ -418,14 +565,51 @@ try {
   console.log(
     "Troca de capítulo, antecipação de duas páginas e capítulo inteiro OK.",
   );
+  if (!baseline) {
+    await page
+      .locator("#sidebar .folder-name[title='Idiomas juntos']")
+      .evaluate((button) => button.click());
+    await page
+      .locator('.file-card:has([title="Misto.png"]) .action-menu-btn')
+      .click();
+    await page.locator(".manga-btn-card:visible").click();
+    await click("mangaTranslate");
+    await page.uncheck("#mtAuto");
+    await select("mtSource", "auto");
+    await select("mtMode", "side");
+    await translate();
+    const originals = await page
+      .locator("#mtDialogues article > p[lang]:not(.mt-value)")
+      .evaluateAll((elements) => elements.map((el) => [el.lang, el.textContent]));
+    const languages = originals.map(([language]) => language);
+    assert.ok(
+      languages.includes("ja") && languages.includes("en"),
+      JSON.stringify(originals),
+    );
+    console.log("Detecção automática em página com japonês e inglês OK.");
+  }
+  if (process.env.MANGA_METRICS)
+    await fs.writeFile(
+      process.env.MANGA_METRICS,
+      JSON.stringify(
+        {
+          chrome: browser.version(),
+          providers: [...providers],
+          measurements,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
   assert.deepEqual(errors, []);
+  console.log("Provedores observados:", [...providers].join(", "));
   console.log(
     "OCR sem texto, celular, cache de modelos offline, pausa, rolagem e fechamento OK.",
   );
 } catch (e) {
   console.error(await status().catch(() => ""));
   if (process.env.MANGA_SCREENSHOT)
-    await page.screenshot({ path: process.env.MANGA_SCREENSHOT });
+    await page.screenshot({ path: process.env.MANGA_SCREENSHOT + ".failure.png" }).catch(() => {});
   throw e;
 } finally {
   await browser.close();

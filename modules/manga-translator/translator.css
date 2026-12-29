@@ -34,9 +34,17 @@
   --paper: 20 22 24;
   color: white;
 }
+.mt-cover > span {
+  white-space: pre-line;
+}
+.mt-cover.mt-compact,
 .mt-touch {
   background: color-mix(in srgb, var(--vault-brand) 14%, transparent);
   outline: 2px dashed var(--vault-brand);
+  box-shadow: none;
+}
+.mt-compact > span {
+  visibility: hidden;
 }
 .mt-layer .mt-region:is(:hover, :focus-visible) {
   outline: 2px solid var(--vault-accent);
@@ -66,6 +74,17 @@
 }
 .mt-open .manga-next {
   right: calc(14px + var(--mt-width));
+}
+.manga-reader[data-manga-rtl] .manga-prev {
+  left: auto;
+  right: calc(14px + var(--mt-width, 0px));
+}
+.manga-reader[data-manga-rtl] .manga-next {
+  right: auto;
+  left: 14px;
+}
+.manga-reader[data-manga-rtl] .manga-nav svg {
+  scale: -1 1;
 }
 .mt-panel {
   position: relative;
@@ -257,6 +276,15 @@
   }
   .manga-actions .manga-btn {
     padding: 0 6px;
+  }
+  .manga-actions > [data-privacy-hide] {
+    flex: none;
+    width: auto;
+    min-width: 36px;
+  }
+  .manga-actions #mangaZoomLabel {
+    flex-basis: 42px;
+    width: 42px;
   }
 }
 @media (max-height: 520px) and (max-width: 760px) {

@@ -47,6 +47,19 @@ Em 2026-12-28, o `$skill-installer` foi usado para listar a coleção curada da 
 - O [runner](../.agents/skills/vault-performance/scripts/bench-library.mjs) reaproveita o teste de Chromium com fixtures sintéticas. Use `node .agents/skills/vault-performance/scripts/bench-library.mjs --runs 3`. Na revisão de produção `0453d43`, em modo fonte, Node `24.14.1`, Playwright Core `1.57.0`, Chrome `159.0.8154.113` e Windows x64 em Ryzen 5 5600GT, o lote de 49 abas levou 897, 923 e 1.033 ms, com mediana de **923 ms**. O heap JavaScript depois de GC teve medianas de 3.970, 4.097 e 4.081 KiB com 1 aba, 50 abas e após fechar 49. Cada fase manteve 60 cartões e um painel no DOM. Essas medições descrevem o cenário sintético, sem medir RSS, GPU, latência do Drive ou inferência.
 - O smoke real `npm run test:manga` ficou pendente. O teste pode autorizar downloads de cerca de 515 MB. Nenhuma dependência pesada, skill externa ou peso de modelo foi instalado. A entrega se limita às skills e a este catálogo.
 
+## Extensão para tradução e leitura de mangás
+
+Quatro skills analisam problemas específicos do fluxo de mangás. Use o nome com `$` no Codex aberto na raiz do Vault.
+
+| Skill | Projeto de referência | Quando acionar |
+| --- | --- | --- |
+| [`vault-manga-ocr-benchmark`](../.agents/skills/vault-manga-ocr-benchmark/SKILL.md) | Manga OCR | Comparar, nos mesmos recortes japoneses, o Tesseract e um reconhecedor voltado a mangás. |
+| [`vault-manga-region-detection`](../.agents/skills/vault-manga-region-detection/SKILL.md) | Comic Text Detector e integração em Manga/Image Translator | Medir balões perdidos, unidos ou duplicados, em especial nas emendas de páginas longas. |
+| [`vault-manga-dialogue-consistency`](../.agents/skills/vault-manga-dialogue-consistency/SKILL.md) | Manga/Image Translator | Projetar e validar glossário local, nomes consistentes e contexto entre páginas. |
+| [`vault-manga-reader-typesetting`](../.agents/skills/vault-manga-reader-typesetting/SKILL.md) | Manga/Image Translator | Melhorar distribuição das linhas, tamanho do texto e acesso aos diálogos no zoom e em tela cheia. |
+
+A ordem sugerida para experimentar é ajustar a tipografia com traduções fixas, medir o glossário com transcrições fixas e só então comparar motores externos com recortes e páginas anotados. As duas primeiras propostas cabem no runtime atual. As skills registram as revisões dos ZIPs, a evidência de licença disponível e o que medir antes de adotar modelos ou dependências. São protocolos para uso futuro e a análise atual foi estática.
+
 ## Manutenção
 
 Atualize a referência responsável quando o Vault mudar um contrato, caminho, versão de modelo, dependência, licença ou comando. Confira se as outras descrições continuam precisas e valide novamente a descoberta. Registre novas cargas de benchmark com dados sintéticos, número de repetições, revisão e ambiente, mantendo a evidência comparável. Abra uma revisão separada para adicionar uma skill externa quando houver uma lacuna concreta e os arquivos da revisão escolhida tiverem sido auditados.

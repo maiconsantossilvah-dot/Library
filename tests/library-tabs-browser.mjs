@@ -710,6 +710,15 @@ try {
     }, active);
   await page.locator("#mangaNext").click();
   await reader.getByText("2 / 3", { exact: true }).waitFor();
+  const direction = reader.getByRole("button", {
+    name: "Leitura da direita para a esquerda",
+  });
+  await direction.click();
+  await page.keyboard.press("ArrowLeft");
+  await reader.getByText("3 / 3", { exact: true }).waitFor();
+  await page.keyboard.press("ArrowRight");
+  await reader.getByText("2 / 3", { exact: true }).waitFor();
+  await direction.click();
   const readerImage = reader.locator(".manga-page-single img");
   await page.waitForFunction(
     () => document.querySelector(".manga-page-single img")?.naturalWidth > 0,

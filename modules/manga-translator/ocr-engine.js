@@ -5,6 +5,9 @@ import {
   ordered,
   script,
   detectSource,
+  languageEvidence,
+  mergeDetectedLanguages,
+  overlap,
   recognizedLines,
 } from "./text-detector.js";
 
@@ -34,6 +37,9 @@ function region(box, text, confidence, plan, offset, source) {
     uncertain,
     vertical: box.vertical,
     dark: box.dark,
+    edge:
+      (offset > 0 && box.y < 4) ||
+      (offset + plan.tile < plan.h && box.y + box.h > plan.tile - 4),
     x: box.x / plan.w,
     y: (box.y + offset) / plan.h,
     w: box.w / plan.w,
@@ -100,7 +106,7 @@ export function createOCR(assets, progress) {
       core._free(ptr);
     }
   }
-  return async function ocr(blob, source, quality, small, width, height) {
+  return async function ocr(blob, source, quality, small, width, height, hint) {
     const languages = ocrLanguages[source];
     await assets.prepare(["tess", ...languages]);
     // Ask the decoder for a bounded bitmap without touching the original.
@@ -118,6 +124,7 @@ export function createOCR(assets, progress) {
           })
         : await createImageBitmap(blob);
     const regions = [];
+    let remainingJapaneseProbes = quality === "fast" ? 0 : 2;
     try {
       const plan = tilePlan(image.width, image.height, quality, small);
       for (const [i, offset] of plan.offsets.entries()) {
@@ -137,6 +144,7 @@ export function createOCR(assets, progress) {
           await select(
             languages.filter((lang) => lang.endsWith("_vert") === vertical),
           );
+          const probes = [];
           for (const box of subset) {
             progress(`Reconhecendo texto${part} · ${++done}/${boxes.length}`);
             const mode = vertical ? 5 : 6;
@@ -154,6 +162,26 @@ export function createOCR(assets, progress) {
               source,
             );
             if (item) candidates.push(item);
+            if (
+              source === "auto" && vertical &&
+              (!item || item.uncertain || !languageEvidence(item.text)) &&
+              probes.length < remainingJapaneseProbes
+            )
+              probes.push({ box, item });
+          }
+          if (probes.length) {
+            remainingJapaneseProbes -= probes.length;
+            await select(["jpn_vert"]);
+            for (const { box, item } of probes) {
+              const result = recognize(crop(gray, plan.w, box, false), 5);
+              const evidence = languageEvidence(result.text);
+              if (evidence?.language !== "ja" || evidence.score < 2 || result.confidence < 62)
+                continue;
+              const retry = region(box, result.text, result.confidence, plan, offset, source);
+              if (!retry) continue;
+              if (item) candidates[candidates.indexOf(item)] = retry;
+              else candidates.push(retry);
+            }
           }
           if (
             !vertical &&
@@ -185,8 +213,7 @@ export function createOCR(assets, progress) {
               if (
                 item &&
                 !candidates.some(
-                  (c) =>
-                    c.text.includes(item.text) && Math.abs(c.y - item.y) < c.h,
+                  (c) => c.text.includes(item.text) && overlap(c, item) > 0.52,
                 )
               )
                 candidates.push(item);
@@ -206,9 +233,23 @@ export function createOCR(assets, progress) {
       // The combined dictionary is useful for script identification but
       // can break words or confuse similar characters. Read again with
       // just the chosen dictionary and its layout rules.
-      const detected = detectSource(regions);
+      const candidates = ordered(regions, "auto");
+      let detected,
+        inherited = false;
+      try {
+        detected = detectSource(candidates, undefined, true);
+      } catch (error) {
+        if (!hint) throw error;
+        detected = detectSource(candidates, hint);
+        inherited = true;
+      }
       progress("Idioma detectado · " + detected);
-      return ocr(blob, detected, quality, small, width, height);
+      const primary = await ocr(blob, detected, quality, small, width, height);
+      return {
+        ...primary,
+        inherited,
+        regions: mergeDetectedLanguages(primary.regions, candidates, detected),
+      };
     }
     return { source, regions: ordered(regions, source) };
   };

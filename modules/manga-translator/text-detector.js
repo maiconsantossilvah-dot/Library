@@ -213,19 +213,73 @@ export function script(text) {
   if (n(/[a-z]/gi) >= 3) return "en";
   return null;
 }
-export function detectSource(regions) {
+export function languageEvidence(text) {
+  const count = (pattern) => (text.match(pattern) || []).length;
+  const kana = count(/[ぁ-ヿ]/gu);
+  const hangul = count(/\p{Script=Hangul}/gu);
+  const han = count(/\p{Script=Han}/gu);
+  const latin = count(/\p{Script=Latin}/gu);
+  if (kana || hangul) {
+    if (Math.min(kana, hangul) * 2 >= Math.max(kana, hangul)) return null;
+    const score = Math.max(kana, hangul);
+    return { language: kana > hangul ? "ja" : "ko", score };
+  }
+  if (han) {
+    const simplified = count(
+      /[这说们吗让过谢国个门风书开关听车读问实话对给没边发长点为]/gu,
+    );
+    const traditional = count(
+      /[這說們嗎讓過謝國個門風書開關聽車讀問實話對給沒邊發長點為]/gu,
+    );
+    if (Math.abs(simplified - traditional) < 2) return null;
+    return {
+      language: simplified > traditional ? "zh-Hans" : "zh-Hant",
+      score: Math.max(simplified, traditional),
+    };
+  }
+  return latin >= 3 ? { language: "en", score: Math.min(latin, 12) } : null;
+}
+
+export function detectSource(regions, hint, allowMixed = false) {
   const readable = regions.filter((r) => !r.uncertain);
   const votes = new Map();
   for (const { text } of readable) {
-    const lang = script(text);
-    if (lang) votes.set(lang, (votes.get(lang) || 0) + text.length);
+    const evidence = languageEvidence(text);
+    if (evidence) {
+      const { language, score } = evidence;
+      votes.set(language, (votes.get(language) || 0) + score);
+    }
   }
   const [[first = "", score = 0] = [], [, second = 0] = []] = [...votes].sort(
     (a, b) => b[1] - a[1],
   );
-  if (!first || second > score * 0.6)
+  if (
+    !first &&
+    ["ja", "zh-Hans", "zh-Hant"].includes(hint) &&
+    readable.some(({ text }) => /\p{Script=Han}/u.test(text))
+  )
+    return hint;
+  if (!first || (second > score * 0.6 && !(allowMixed && second >= 3)))
     throw Error("Idioma incerto. Selecione a origem manualmente.");
   return first;
+}
+
+export function mergeDetectedLanguages(primary, candidates, source) {
+  const extra = candidates.flatMap((region) => {
+    if (
+      region.uncertain ||
+      primary.some((other) => !other.uncertain && overlap(other, region) > 0.52)
+    )
+      return [];
+    const evidence = languageEvidence(region.text);
+    return evidence && evidence.score >= 3 && evidence.language !== source
+      ? [{ ...region, source: evidence.language }]
+      : [];
+  });
+  const retained = primary.filter((region) =>
+    !region.uncertain || !extra.some((other) => overlap(region, other) > 0.52)
+  );
+  return ordered([...retained, ...extra], source);
 }
 
 export function overlap(a, b) {
@@ -253,7 +307,18 @@ export function recognizedLines(blocks) {
 }
 export function ordered(regions, source) {
   const unique = [];
-  for (const r of [...regions].sort(
+  const complete = regions.filter((r) => !r.edge);
+  const candidates = regions.filter(
+    (r) =>
+      !r.edge ||
+      !complete.some(
+        (other) =>
+          other.text.length > r.text.length &&
+          other.text.includes(r.text) &&
+          overlap(other, r) > 0.52,
+      ),
+  );
+  for (const r of candidates.sort(
     (a, b) => b.confidence - a.confidence || b.text.length - a.text.length,
   )) {
     if (!unique.some((a) => overlap(a, r) > 0.52)) unique.push(r);

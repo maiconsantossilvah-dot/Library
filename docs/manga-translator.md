@@ -2,13 +2,15 @@
 
 ## Uso
 
-Abra a pasta, escolha **Ler pasta** no menu de uma imagem e use o botão **Traduzir mangá** ao lado dos controles de zoom. Selecione a origem antes de iniciar. O destino padrão é português brasileiro. Espanhol e inglês também estão disponíveis quando diferentes da origem. O modo **Detectar** é experimental e mais lento. Uma página com poucos caracteres, só ideogramas ou idiomas misturados pode exigir seleção manual.
+Abra a pasta, escolha **Ler pasta** no menu de uma imagem e use o botão **Traduzir mangá** ao lado dos controles de zoom. Para uma instalação nova, a origem começa em **Detectar automaticamente**. Sua escolha manual fica salva no navegador. O destino padrão é português brasileiro. Espanhol e inglês também estão disponíveis. A detecção pode reconhecer balões independentes com idiomas diferentes e demora mais que a seleção manual. Páginas com poucos caracteres ou só ideogramas podem exigir a escolha da origem.
 
 **Traduzir página** prioriza a imagem atual. **Traduzir ao navegar** antecipa duas páginas por padrão, com ajuste de zero a cinco. **Capítulo inteiro** inclui todas as imagens da pasta em ordem de leitura. Uma tarefa por vez usa o mecanismo local. **Pausar** interrompe o trabalho em andamento. **Retomar** reinicia a página interrompida e reaproveita arquivos completos. Fechar o painel mantém o processamento. Fechar o leitor termina o worker.
 
-- **Sobreposta** ajusta o texto à região original. Toque em um balão para ler em tamanho maior, copiar ou corrigir. **Ver original** oculta a camada. Opacidade e fonte ajustam a sobreposição.
+- **Sobreposta** ajusta o texto à região original. Se a fala não couber com 12 px, o leitor preserva a área original e indica que é possível tocar para abrir o texto completo. **Ver original**, também disponível na barra do leitor após traduzir a página atual, alterna a camada sem repetir a inferência. Opacidade e fonte ajustam a sobreposição.
 - **Ao tocar** marca as regiões sem cobrir as letras. Um toque mostra o original e a tradução.
 - **Painel de falas** organiza os diálogos da página em ordem de leitura. O painel fica na parte inferior em telas estreitas.
+- **Glossário desta sessão** aplica regras literais do tipo `termo = substituição` à exibição do capítulo aberto. As correções manuais mantêm a prioridade. Fechar o leitor ou mudar o idioma de destino encerra o glossário da sessão.
+- Em modo horizontal, **E → D / D → E** inverte os botões laterais e as setas do teclado sem mudar a ordem dos arquivos ou a posição atual.
 
 Em **Limpar traduções e correções**, escolha uma página, o capítulo ou todas as traduções das contas presentes no capítulo. Isso apaga também as revisões manuais. Os modelos públicos continuam disponíveis. Os dados do site podem ser removidos pelo navegador, inclusive sob pressão de armazenamento. Limpar todos os dados do site também afeta outros dados locais do Vault.
 
@@ -55,8 +57,12 @@ A detecção usa contraste, componentes conectados nas duas polaridades, espaça
 
 A tradução reúne as linhas do balão e trabalha por frases. Para japonês, coreano e chinês, passa pelo inglês antes de chegar a português ou espanhol. Isso pode alterar nomes, pronomes, tom e sentido. O modelo não mantém contexto narrativo entre balões. Rótulos explícitos de interlocutor são preservados quando reconhecidos. Toque no resultado para conferir ou corrigir.
 
+O painel sinaliza divergência de números, traduções suspeitas de cópia e resultados vazios ou repetitivos. A sinalização pede conferência e não comprova erro semântico. Em uma mudança de pipeline, as correções salvas continuam disponíveis enquanto a imagem corresponder ao mesmo conteúdo.
+
 ## Como verificar
 
 Execute `npm test`, `npm run check` e `npm run build`. O teste opcional `npm run test:manga` usa Chrome instalado, Playwright Core e um perfil descartável. Ele autoriza os downloads de até 515 MB em um teste automatizado e usa inferência real. Para verificar o build, use `npm run test:manga -- --dist`. A opção `--gpu` permite testar o adaptador disponível.
 
 As páginas de teste são geradas por Canvas com fontes japonesas, chinesas e coreanas disponíveis no Windows. O teste serve a aplicação em `/Library/`, cobre balões multilinha, colunas verticais, legendas claras sobre textura, zoom, redimensionamento, falhas, cancelamento, edição, cache e uma janela de 390 × 844. O teste não acessa uma conta Google real e não substitui medições em celulares físicos.
+
+Veja [auditoria e baseline](manga/AUDITORIA-TRADUTOR-MANGA.md), [arquitetura](manga/ARQUITETURA-TRADUTOR-MANGA.md), [benchmark de OCR](manga/BENCHMARK-OCR.md), [benchmark linguístico](manga/BENCHMARK-TRADUCAO.md), [design do leitor](manga/DESIGN-LEITOR-MANGA.md), [limitações](manga/LIMITACOES-E-RISCOS.md), [changelog](manga/CHANGELOG-TRADUTOR-MANGA.md) e [roadmap](manga/ROADMAP-TRADUTOR-MANGA.md).

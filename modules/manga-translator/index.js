@@ -3,6 +3,7 @@ import {
   cacheIdentity,
   getPage,
   putPage,
+  putCorrection,
   clearPages,
 } from "./translation-cache.js";
 import { createQueue } from "./translation-queue.js";
@@ -66,7 +67,13 @@ export function createMangaTranslator({
   }
   function render() {
     renderer.clear();
-    for (const [i, row] of records) renderer.draw(i, row, settings);
+    for (const image of document.querySelectorAll(
+      "#mangaStage img[data-page-index]",
+    )) {
+      const i = Number(image.dataset.pageIndex);
+      const row = records.get(i);
+      if (row) renderer.draw(i, row, settings);
+    }
     details();
     ui.controls(queue);
   }
@@ -75,14 +82,14 @@ export function createMangaTranslator({
     if (!compatible) return ui.status(unsupported);
     if (failures.has(current)) return ui.status(failures.get(current));
     if (queue.paused) return ui.status("Processamento pausado.");
-    if (!row) return ui.status("Escolha a origem e traduza a página.");
+    if (!row) return ui.status("Traduza a página ou ajuste a origem.");
     const uncertain = row.regions.filter(
-      (r) => r.uncertain && !r.correction,
+      (r) => (r.uncertain || r.issues?.length) && !r.correction,
     ).length;
     const detected =
       settings.source === "auto"
         ? new Intl.DisplayNames("pt-BR", { type: "language" }).of(row.source) +
-          " · "
+          (row.inherited ? " (página anterior) · " : " · ")
         : "";
     const count = chapter ? `${records.size}/${pages.length} páginas · ` : "";
     ui.status(
@@ -150,6 +157,14 @@ export function createMangaTranslator({
     });
     task.throwIfAborted();
     if (!record) {
+      const previous = records.get(index - 1);
+      const hint =
+        settings.source === "auto" &&
+        accounts[index - 1] === accounts[index] &&
+        previous &&
+        !previous.inherited
+          ? previous.source
+          : undefined;
       const result = await engine.run(
         image,
         settings,
@@ -165,6 +180,7 @@ export function createMangaTranslator({
             "Baixar",
             cancel,
           ),
+        hint,
       );
       task.throwIfAborted();
       record = {
@@ -172,8 +188,10 @@ export function createMangaTranslator({
         ...result,
         processedAt: new Date().toISOString(),
       };
-      await putPage(record, task).catch(() => {
+      await putPage(record, task).catch(async () => {
         cacheWarning = true;
+        const saved = await getPage(identity, task).catch(() => null);
+        if (saved) record = saved;
       });
     }
     task.throwIfAborted();
@@ -210,7 +228,7 @@ export function createMangaTranslator({
       records.clear();
       render();
     }
-    if (["mode", "visible", "opacity", "font"].includes(key)) {
+    if (["mode", "visible", "opacity", "font", "glossary"].includes(key)) {
       render();
       return;
     }
@@ -222,7 +240,7 @@ export function createMangaTranslator({
     row.correctedAt = new Date().toISOString();
     renderer.draw(index, row, settings);
     try {
-      await putPage(row, signal);
+      await putCorrection(row, row.regions.indexOf(region), text, signal);
       if (!signal.aborted) ui.status("Correção salva neste dispositivo.");
     } catch {
       if (!signal.aborted) ui.status("Correção aplicada somente nesta sessão.");

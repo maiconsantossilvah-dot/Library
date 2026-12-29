@@ -1,21 +1,72 @@
-export const translated = (r) => r.correction || r.translation || "";
+export function compileGlossary(input) {
+  const rules = new Map();
+  for (const [i, line] of input.split(/\r?\n/).entries()) {
+    if (!line.trim()) continue;
+    const [from, to, extra] = line.split("=").map((side) => side.trim());
+    if (
+      !from ||
+      !to ||
+      extra !== undefined ||
+      rules.has(from) ||
+      from.length > 80 ||
+      to.length > 80 ||
+      rules.size >= 40
+    )
+      throw Error(
+        `Linha ${i + 1}: use um termo único e uma substituição, até 40 regras.`,
+      );
+    rules.set(from, to);
+  }
+  if (!rules.size) return undefined;
+  const alternatives = [...rules.keys()]
+    .sort((a, b) => b.length - a.length)
+    .map((term) =>
+      term.replace(
+        /[^\p{L}\p{N} ]/gu,
+        (c) => "\\u{" + c.codePointAt(0).toString(16) + "}",
+      ),
+    )
+    .join("|");
+  const pattern = new RegExp(
+    `(?<![\\p{L}\\p{M}\\p{N}])(?:${alternatives})(?![\\p{L}\\p{M}\\p{N}])`,
+    "gu",
+  );
+  return (text) => text.replace(pattern, (term) => rules.get(term));
+}
+
+export function translated(region, glossary) {
+  if (region.correction) return region.correction;
+  const value = region.translation || "";
+  return glossary ? glossary(value) : value;
+}
 
 function fit(button) {
   if (!button.clientWidth || !button.textContent) return;
-  let lo = 4,
-    hi = Math.min(96, button.clientHeight);
-  while (hi - lo > 1) {
-    const size = Math.floor((hi + lo) / 2);
+  button.classList.remove("mt-compact");
+  const minimum = 12;
+  const fits = (size) => {
     button.style.fontSize = size + "px";
-    if (
-      button.scrollHeight > button.clientHeight + 1 ||
-      button.scrollWidth > button.clientWidth + 1
-    )
-      hi = size;
-    else lo = size;
+    return (
+      button.scrollHeight <= button.clientHeight + 1 &&
+      button.scrollWidth <= button.clientWidth + 1
+    );
+  };
+  if (!fits(minimum)) {
+    button.classList.add("mt-compact");
+    return;
+  }
+  let lo = minimum;
+  let hi = Math.min(96, button.clientHeight);
+  while (lo < hi) {
+    const size = Math.ceil((hi + lo) / 2);
+    if (fits(size)) lo = size;
+    else hi = size - 1;
   }
   button.style.fontSize =
-    Math.min(lo, ((lo * Number(button.dataset.font)) / 100) * 0.88) + "px";
+    Math.max(
+      minimum,
+      Math.min(lo, (lo * Number(button.dataset.font) * 0.88) / 100),
+    ) + "px";
 }
 
 export function createRenderer(select) {
@@ -44,7 +95,7 @@ export function createRenderer(select) {
     record.regions.forEach((r, i) => {
       const button = document.createElement("button");
       button.type = "button";
-      const value = translated(r);
+      const value = translated(r, settings.glossary);
       const overlay = settings.mode === "overlay" && value;
       button.className =
         "mt-region " +
@@ -56,7 +107,11 @@ export function createRenderer(select) {
         `Fala ${i + 1}. ${value || "Revisar reconhecimento"}`,
       );
       button.title = value || "Revisar reconhecimento";
-      if (overlay) button.textContent = value;
+      if (overlay) {
+        const text = document.createElement("span");
+        text.textContent = value;
+        button.append(text);
+      }
       Object.assign(button.style, {
         left: r.x * 100 + "%",
         top: r.y * 100 + "%",

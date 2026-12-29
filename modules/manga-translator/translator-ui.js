@@ -1,9 +1,16 @@
-import { translated } from "./overlay-renderer.js";
+import { compileGlossary, translated } from "./overlay-renderer.js";
 
 const $ = (id) => document.getElementById(id);
 const preferenceKey = "vault_manga_translation_v1";
+const languageNames = new Intl.DisplayNames("pt-BR", { type: "language" });
+const issueLabels = {
+  numbers: "Revise os números",
+  unchanged: "Confira se a fala foi traduzida",
+  empty: "Tradução vazia",
+  repetition: "Repetição detectada",
+};
 const defaults = {
-  source: "en",
+  source: "auto",
   target: "pt-BR",
   mode: "overlay",
   auto: false,
@@ -19,6 +26,11 @@ export function createUI(actions, resize, signal) {
     launcher = $("mangaTranslate");
   const list = $("mtDialogues"),
     modal = $("mtConfirm");
+  const comparison = $("mangaTranslationView");
+  const glossary = $("mtGlossary");
+  glossary.value = "";
+  $("mtGlossaryDetails").open = false;
+  $("mtGlossaryStatus").textContent = "";
   const settings = { visible: true };
   panel.scrollTop = 0;
   $("mtSettings").open = true;
@@ -68,6 +80,11 @@ export function createUI(actions, resize, signal) {
     read();
     on(field, field.type === "range" ? "input" : "change", () => {
       read();
+      if (key === "target") {
+        glossary.value = "";
+        settings.glossary = undefined;
+        $("mtGlossaryStatus").textContent = "";
+      }
       try {
         localStorage.setItem(preferenceKey, JSON.stringify(settings));
       } catch {}
@@ -79,9 +96,22 @@ export function createUI(actions, resize, signal) {
   on($("mtPage"), "click", () => actions.translate(false));
   on($("mtChapter"), "click", () => actions.translate(true));
   on($("mtPause"), "click", actions.pause);
-  on($("mtToggle"), "click", () => {
+  const toggle = () => {
     settings.visible = !settings.visible;
     actions.change("visible");
+  };
+  on($("mtToggle"), "click", toggle);
+  on(comparison, "click", toggle);
+  on($("mtApplyGlossary"), "click", () => {
+    try {
+      settings.glossary = compileGlossary(glossary.value);
+      actions.change("glossary");
+      $("mtGlossaryStatus").textContent = settings.glossary
+        ? "Glossário aplicado à tradução exibida neste capítulo."
+        : "Glossário removido desta sessão.";
+    } catch (error) {
+      $("mtGlossaryStatus").textContent = error.message;
+    }
   });
   panel
     .querySelectorAll("[data-clear]")
@@ -98,6 +128,7 @@ export function createUI(actions, resize, signal) {
     $("mtToggle").textContent = settings.visible
       ? "Ver original"
       : "Ver tradução";
+    comparison.textContent = $("mtToggle").textContent;
     $("mtPause").textContent = queue.paused ? "Retomar" : "Pausar";
     $("mtPause").disabled = !queue.busy && !queue.paused;
     launcher.classList.toggle("mt-busy", queue.busy && !queue.paused);
@@ -125,6 +156,7 @@ export function createUI(actions, resize, signal) {
   }
 
   function dialogues(index, record, selected) {
+    comparison.hidden = !record;
     list.replaceChildren();
     list.hidden =
       !record ||
@@ -138,17 +170,28 @@ export function createUI(actions, resize, signal) {
       if (selected !== undefined && i !== selected) return;
       const card = document.createElement("article");
       const label = document.createElement("small");
-      label.textContent =
-        `Fala ${i + 1} · OCR ${Math.round(region.confidence)}%` +
-        (region.uncertain ? " · Confira o original" : "");
+      const language = region.source || record.source;
+      const review =
+        !region.correction &&
+        [
+          region.uncertain && "Confira o original",
+          ...(region.issues || []).map((issue) => issueLabels[issue]),
+        ].filter(Boolean);
+      label.textContent = [
+        `Fala ${i + 1}`,
+        languageNames.of(language),
+        `OCR ${Math.round(region.confidence)}/100`,
+        ...(review || []),
+      ].join(" · ");
       const source = document.createElement("p");
-      source.lang = record.source;
+      source.lang = language;
       source.textContent = region.text;
       const value = document.createElement("p");
       value.className = "mt-value";
       value.lang = record.target;
       value.textContent =
-        translated(region) || "Confiança baixa. Insira a tradução manualmente.";
+        translated(region, settings.glossary) ||
+        "Insira a tradução manualmente.";
       const edit = document.createElement("textarea");
       edit.setAttribute("aria-label", "Corrigir tradução da fala " + (i + 1));
       edit.rows = 3;
@@ -160,7 +203,9 @@ export function createUI(actions, resize, signal) {
       copy.onclick = async () => {
         try {
           await navigator.clipboard.writeText(
-            [region.text, translated(region)].filter(Boolean).join("\n"),
+            [region.text, translated(region, settings.glossary)]
+              .filter(Boolean)
+              .join("\n"),
           );
           copy.textContent = "Copiado";
         } catch {
@@ -170,7 +215,7 @@ export function createUI(actions, resize, signal) {
       correct.textContent = "Corrigir";
       correct.onclick = async () => {
         if (edit.hidden) {
-          edit.value = translated(region);
+          edit.value = translated(region, settings.glossary);
           edit.hidden = false;
           edit.focus();
           correct.textContent = "Salvar";
@@ -178,7 +223,8 @@ export function createUI(actions, resize, signal) {
         }
         correct.disabled = true;
         await actions.correct(index, record, region, edit.value.trim());
-        value.textContent = translated(region) || "Sem tradução confirmada.";
+        value.textContent =
+          translated(region, settings.glossary) || "Sem tradução confirmada.";
         edit.hidden = true;
         correct.disabled = false;
         correct.textContent = "Corrigir";
@@ -197,7 +243,10 @@ export function createUI(actions, resize, signal) {
       if (modal.open) modal.close("no");
       list.replaceChildren();
       list.hidden = true;
+      glossary.value = "";
+      settings.glossary = undefined;
       panel.hidden = true;
+      comparison.hidden = true;
       reader.classList.remove("mt-open");
       launcher.classList.remove("mt-busy");
       launcher.setAttribute("aria-expanded", "false");

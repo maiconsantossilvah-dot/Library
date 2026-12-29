@@ -7,16 +7,23 @@ import {
   cacheIdentity,
   clearPages,
   getPage,
+  putCorrection,
   putPage,
 } from "../modules/manga-translator/translation-cache.js";
 import {
   detectSource,
+  mergeDetectedLanguages,
   recognizedLines,
   ordered,
 } from "../modules/manga-translator/text-detector.js";
 import { tilePlan } from "../modules/manga-translator/image-preprocessor.js";
 import {
+  compileGlossary,
+  translated,
+} from "../modules/manga-translator/overlay-renderer.js";
+import {
   chunks,
+  createTranslator,
   splitSpeaker,
 } from "../modules/manga-translator/translation-engine.js";
 import {
@@ -42,12 +49,25 @@ test("tradução: invalida conteúdo, modelo e opções, separa contas e apaga v
   assert.deepEqual((await getPage(first)).regions, [region]);
   for (const item of [
     { hash: "other" },
-    { version: "future" },
     { target: "en" },
     { quality: "fine" },
     { language: "ko" },
   ])
     assert.equal(await getPage({ ...first, ...item }), null);
+  assert.deepEqual((await getPage({ ...first, version: "future" })).regions, [
+    region,
+  ]);
+  await assert.rejects(
+    putPage({ ...first, hash: "different-image", regions: [] }),
+    /correç/i,
+  );
+  assert.deepEqual((await getPage(first)).regions, [region]);
+  await assert.rejects(
+    putPage({ ...first, regions: [{ ...region, correction: "" }] }),
+    /correç/i,
+  );
+  await putCorrection({ ...first, regions: [region] }, 0, "Tudo certo?");
+  assert.equal((await getPage(first)).regions[0].correction, "Tudo certo?");
   await clearPages(["a"], ["1"]);
   assert.equal(await getPage(first), null);
   assert.ok(await getPage(second));
@@ -141,6 +161,75 @@ test("regiões: ordem por linha, colunas da direita e faixas duplicadas", () => 
     /incerto/,
   );
 });
+test("auto: mantém texto Han ambíguo para revisão e desconsidera falas espúrias", () => {
+  assert.throws(() => detectSource([{ text: "一人" }]), /incerto/i);
+  assert.throws(() => detectSource([{ text: "東京大学" }]), /incerto/i);
+  assert.equal(detectSource([{ text: "不要让他们过来" }]), "zh-Hans");
+  assert.equal(
+    detectSource([{ text: "一人" }, { text: "待ってください" }]),
+    "ja",
+  );
+  assert.equal(detectSource([{ text: "東京大学" }], "ja"), "ja");
+  assert.equal(
+    detectSource([{ text: "東京大学" }, { text: "Thank you very much." }], "ja"),
+    "en",
+  );
+  assert.throws(
+    () =>
+      detectSource(
+        [{ text: "今日はどうですか" }, { text: "지금 무엇을 하고 있니" }],
+        "en",
+      ),
+    /incerto/i,
+  );
+});
+
+test("OCR: prefere a fala inteira na emenda e preserva vizinho com o mesmo texto", () => {
+  const whole = {
+    text: "私は行きません",
+    x: 0.1,
+    y: 0.41,
+    w: 0.12,
+    h: 0.13,
+    confidence: 85,
+  };
+  const fragment = {
+    ...whole,
+    text: "行きません",
+    y: 0.46,
+    h: 0.06,
+    confidence: 96,
+    edge: true,
+  };
+  const neighbour = { ...whole, x: 0.65 };
+  assert.deepEqual(ordered([fragment, neighbour, whole], "ja"), [
+    neighbour,
+    whole,
+  ]);
+});
+test("auto: mantém balão estrangeiro independente e não troca uma fala principal confiável", () => {
+  const japanese = {
+    text: "待ってください",
+    x: 0.5,
+    y: 0.15,
+    w: 0.25,
+    h: 0.16,
+    confidence: 91,
+  };
+  const foreign = {
+    text: "Find the station.",
+    x: 0.5,
+    y: 0.54,
+    w: 0.25,
+    h: 0.16,
+    confidence: 92,
+  };
+  const noisy = { ...foreign, y: japanese.y };
+  assert.deepEqual(mergeDetectedLanguages([japanese], [noisy, foreign], "ja"), [
+    japanese,
+    { ...foreign, source: "en" },
+  ]);
+});
 test("faixas cobrem tiras longas com sobreposição e limite de pixels", () => {
   for (const small of [true, false]) {
     const { w, h, tile, offsets } = tilePlan(900, 30000, "fine", small);
@@ -211,4 +300,60 @@ test("tradução: preserva o nome explícito do interlocutor", () => {
   });
   assert.equal(splitSpeaker("明美：こんにちは").speech, "こんにちは");
   assert.equal(splitSpeaker("Hello, my friend!").label, "");
+});
+
+test("tradução: roteia falas mistas, preserva associações e sinaliza resultado vazio ou número alterado", async () => {
+  const used = [];
+  const env = { backends: { onnx: { wasm: {} } } };
+  const pipeline = async (_, model) => {
+    const translate = async (input) => {
+      used.push([model, input]);
+      const values = {
+        また会おう: "See you again.",
+        ">>pt_br<< See you again.": "Até a próxima.",
+        ">>pt_br<< Bring 3.": "Traga 8.",
+        ">>pt_br<< Stop.": "",
+      };
+      return [{ translation_text: values[input] }];
+    };
+    translate.dispose = async () => {};
+    return translate;
+  };
+  const translate = createTranslator(
+    {
+      loadScript: async () => ({ env, pipeline }),
+      prepare: async () => {},
+      read: async () => new Response(new Blob()),
+    },
+    () => {},
+  );
+  const regions = [
+    { text: "明美：また会おう" },
+    { text: "Bring 3.", source: "en" },
+    { text: "Stop.", source: "en" },
+    { text: "また会おう" },
+  ];
+  await translate(regions, "ja", "pt-BR");
+  assert.equal(regions[0].translation, "明美：Até a próxima.");
+  assert.equal(regions[3].translation, "Até a próxima.");
+  assert.deepEqual(regions[1].issues, ["numbers"]);
+  assert.deepEqual(regions[2].issues, ["empty"]);
+  assert.equal(regions[2].translation, undefined);
+  assert.equal(used.filter(([, input]) => input === "また会おう").length, 1);
+});
+
+test("glossário: termos literais e simultâneos respeitam fronteiras e correções", () => {
+  const glossary = compileGlossary(
+    "Rei = Líder\nRei Azul = Rei Aoi\nAoi = Outro",
+  );
+  assert.equal(
+    translated({ translation: "Rei Azul, Rei e Reinaldo." }, glossary),
+    "Rei Aoi, Líder e Reinaldo.",
+  );
+  assert.equal(
+    translated({ correction: "Rei", translation: "Rei Azul" }, glossary),
+    "Rei",
+  );
+  assert.throws(() => compileGlossary("Rei = "), /Linha 1/);
+  assert.throws(() => compileGlossary("Rei = Um\nRei = Dois"), /Linha 2/);
 });

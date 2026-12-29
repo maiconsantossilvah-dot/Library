@@ -2315,6 +2315,9 @@
           <button class="manga-btn" id="mangaModeVertical" type="button">
             Vertical
           </button>
+          <button class="manga-btn" id="mangaReadingDirection" type="button"
+            aria-label="Leitura da direita para a esquerda" aria-pressed="false"
+            title="Alternar direção de leitura">E → D</button>
           <select
             class="manga-btn"
             id="mangaFit"
@@ -2355,6 +2358,7 @@
             aria-controls="translatorPanel" aria-expanded="false">
             <span data-icon="Languages"></span>
           </button>
+          <button class="manga-btn" id="mangaTranslationView" type="button" hidden>Ver original</button>
           <button
             class="manga-btn"
             id="mangaFullscreen"
@@ -2393,7 +2397,7 @@
           <h2>Tradução local</h2>
           <button type="button" id="mtClose" aria-label="Fechar tradução"><span data-icon="X"></span></button>
         </header>
-        <p id="mtStatus" role="status">Escolha o idioma da página.</p>
+        <p id="mtStatus" role="status">Pronto para traduzir a página.</p>
         <div class="mt-row">
           <button type="button" id="mtPage" class="mt-primary">Traduzir página</button>
           <button type="button" id="mtChapter">Capítulo inteiro</button>
@@ -2408,12 +2412,12 @@
           <div class="mt-settings">
             <label>Origem
               <select id="mtSource">
+                <option value="auto">Detectar automaticamente</option>
                 <option value="en">Inglês</option>
                 <option value="ja">Japonês</option>
                 <option value="zh-Hans">Chinês simplificado</option>
                 <option value="zh-Hant">Chinês tradicional</option>
                 <option value="ko">Coreano</option>
-                <option value="auto">Detectar (experimental)</option>
               </select>
             </label>
             <label>Destino
@@ -2450,6 +2454,13 @@
               <input type="range" min="40" max="100" step="5" id="mtOpacity" />
             </label>
           </div>
+        </details>
+        <details id="mtGlossaryDetails">
+          <summary>Glossário desta sessão</summary>
+          <label for="mtGlossary">Um termo por linha no formato termo = substituição</label>
+          <textarea id="mtGlossary" rows="3" maxlength="6600" placeholder="Nome traduzido = Nome preferido"></textarea>
+          <button type="button" id="mtApplyGlossary">Aplicar ao capítulo</button>
+          <p id="mtGlossaryStatus" role="status"></p>
         </details>
         <details>
           <summary>Limpar traduções e correções</summary>

@@ -29,7 +29,7 @@ export function createEngine() {
   };
   return {
     dispose,
-    run(image, settings, signal, progress, confirm) {
+    run(image, settings, signal, progress, confirm, hint) {
       signal.throwIfAborted();
       worker ??= new Worker(
         new URL("modules/manga-translator/worker.js", document.baseURI),
@@ -72,7 +72,7 @@ export function createEngine() {
         const small =
           (navigator.deviceMemory || 8) <= 4 ||
           matchMedia("(max-width: 760px)").matches;
-        worker.postMessage({ ...image, source, target, quality, small });
+        worker.postMessage({ ...image, source, target, quality, small, hint });
       });
     },
   };

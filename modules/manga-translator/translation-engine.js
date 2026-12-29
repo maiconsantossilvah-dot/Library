@@ -46,6 +46,23 @@ export function splitSpeaker(text) {
   return { label, speech: text.slice(label.length) };
 }
 
+function reviewTranslation(original, value, target) {
+  const normalize = (text) => text.normalize("NFKC").toLowerCase().trim();
+  const numbers = (text) =>
+    (normalize(text).match(/\p{Nd}+/gu) || []).sort().join(" ");
+  const issues = [];
+  if (numbers(original) !== numbers(value)) issues.push("numbers");
+  if (
+    target !== "en" &&
+    /\p{L}{3}.*\s+\p{L}{2}|[\p{Script=Han}ぁ-ヿ\p{Script=Hangul}]{4}/u.test(
+      original,
+    ) &&
+    normalize(original) === normalize(value)
+  )
+    issues.push("unchanged");
+  return issues;
+}
+
 export function createTranslator(assets, progress) {
   let runtime, active, gpu, wasmUrl;
   const memo = new Map();
@@ -108,10 +125,14 @@ export function createTranslator(assets, progress) {
         max_new_tokens: 160,
         no_repeat_ngram_size: 4,
       });
-      const text = result.translation_text.trim();
-      if (!text || /(.{3,24})\1{3,}/iu.test(text))
-        throw Error("Resultado de tradução inválido.");
-      return text;
+      const text = result?.translation_text?.trim() || "";
+      const issue = !text
+        ? "empty"
+        : /(.{3,24})\1{3,}/iu.test(text)
+          ? "repetition"
+          : null;
+      if (issue && gpu) throw Error("Resultado de tradução inválido.");
+      return { text, issue };
     } catch (error) {
       if (!gpu)
         throw Error(
@@ -125,38 +146,68 @@ export function createTranslator(assets, progress) {
     }
   }
 
-  return async function translate(regions, source, target) {
-    const steps = route(source, target);
-    const texts = [
-      ...new Set(regions.filter((r) => !r.uncertain).map((r) => r.text)),
-    ];
-    if (!texts.length) return;
-    await assets.prepare(resources(steps));
-    const dialogues = texts.map(splitSpeaker);
-    let values = dialogues.map((d) => d.speech);
-    for (const [step, model] of steps.entries()) {
-      const prefix = model === "opus-mt-en-ROMANCE" ? prefixes[target] : "";
-      const next = [];
-      for (const [i, text] of values.entries()) {
-        progress(
-          `Traduzindo · etapa ${step + 1}/${steps.length} · fala ${i + 1}/${values.length}`,
-        );
-        const key = JSON.stringify([model, prefix, text]);
-        if (!memo.has(key)) {
-          const parts = [];
-          for (const part of chunks(text))
-            parts.push(await infer(model, prefix + part));
-          if (memo.size >= 300) memo.delete(memo.keys().next().value);
-          memo.set(key, parts.join(" "));
-        }
-        next.push(memo.get(key));
-      }
-      values = next;
+  async function translateSpeech(model, prefix, speech) {
+    const key = JSON.stringify([model, prefix, speech]);
+    if (memo.has(key)) return { text: memo.get(key) };
+    const parts = [];
+    for (const part of chunks(speech)) {
+      const result = await infer(model, prefix + part);
+      if (result.issue) return result;
+      parts.push(result.text);
     }
-    const results = new Map(
-      texts.map((text, i) => [text, dialogues[i].label + values[i]]),
-    );
-    for (const region of regions)
-      if (!region.uncertain) region.translation = results.get(region.text);
+    const text = parts.join(" ");
+    if (!text) return { issue: "empty" };
+    if (memo.size >= 300) memo.delete(memo.keys().next().value);
+    memo.set(key, text);
+    return { text };
+  }
+
+  return async function translate(regions, source, target) {
+    const jobs = regions
+      .filter((r) => !r.uncertain)
+      .map((region) => {
+        const language = region.source || source;
+        const { label, speech } = splitSpeaker(region.text);
+        return {
+          region,
+          label,
+          speech,
+          value: speech,
+          steps: language === target ? [] : route(language, target),
+        };
+      });
+    if (!jobs.length) return;
+    const models = [...new Set(jobs.flatMap((job) => job.steps))];
+    await assets.prepare(resources(models));
+    for (
+      let step = 0;
+      step < Math.max(...jobs.map((job) => job.steps.length));
+      step++
+    ) {
+      for (const model of models) {
+        const prefix = model === "opus-mt-en-ROMANCE" ? prefixes[target] : "";
+        for (const [i, job] of jobs.entries()) {
+          if (job.issue || job.steps[step] !== model) continue;
+          progress(
+            `Traduzindo · etapa ${step + 1} · fala ${i + 1}/${jobs.length}`,
+          );
+          const { text, issue } = await translateSpeech(
+            model,
+            prefix,
+            job.value,
+          );
+          job.issue = issue;
+          job.value = text;
+        }
+      }
+    }
+    for (const job of jobs) {
+      if (job.issue) job.region.issues = [job.issue];
+      else {
+        job.region.translation = job.label + job.value;
+        if (job.steps.length)
+          job.region.issues = reviewTranslation(job.speech, job.value, target);
+      }
+    }
   };
 }
