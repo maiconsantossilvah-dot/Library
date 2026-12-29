@@ -23,10 +23,13 @@ export function installLibraryPanes(host, scrollArea, api) {
       folderGrid: part("folder-grid"),
       folderCount: part("folder-count"),
       shelfPagination: part("shelf-pagination"),
+      shelfFirst: part("shelf-first"),
       shelfPrevious: part("shelf-previous"),
       shelfNext: part("shelf-next"),
+      shelfLast: part("shelf-last"),
       shelfPageStatus: part("shelf-page"),
       shelfPage: 1,
+      shelfPageCount: 1,
       heading: part("heading"),
       empty: part("empty"),
       emptyTitle: part("empty-title"),
@@ -69,12 +72,14 @@ export function installLibraryPanes(host, scrollArea, api) {
     pane.more.onclick = () => {
       if (pane.tab) api.more(pane.tab);
     };
-    const changeShelfPage = (offset) => {
+    const changeShelfPage = (page) => {
       if (pane.tab && !pane.shelfPagination.hidden)
-        api.shelfPage(pane.tab, pane.shelfPage + offset);
+        api.shelfPage(pane.tab, page);
     };
-    pane.shelfPrevious.onclick = () => changeShelfPage(-1);
-    pane.shelfNext.onclick = () => changeShelfPage(1);
+    pane.shelfFirst.onclick = () => changeShelfPage(1);
+    pane.shelfPrevious.onclick = () => changeShelfPage(pane.shelfPage - 1);
+    pane.shelfNext.onclick = () => changeShelfPage(pane.shelfPage + 1);
+    pane.shelfLast.onclick = () => changeShelfPage(pane.shelfPageCount);
     pane.back.onclick = () => api.navigate("back", pane.tab);
     pane.forward.onclick = () => api.navigate("forward", pane.tab);
     pane.up.onclick = () => api.navigate("up", pane.tab);

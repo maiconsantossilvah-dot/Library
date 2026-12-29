@@ -574,8 +574,10 @@ try {
   const shelfPager = pane().getByRole("navigation", {
     name: "Paginação da Estante de mangás",
   });
+  const firstPage = shelfPager.getByRole("button", { name: "Primeira página" });
   const previousPage = shelfPager.getByRole("button", { name: "Anterior" });
   const nextPage = shelfPager.getByRole("button", { name: "Próxima" });
+  const lastPage = shelfPager.getByRole("button", { name: "Última página" });
   const shelfNames = () =>
     shelfGrid.locator(".folder-card-name").allTextContents();
   const titles = (first, count) =>
@@ -584,12 +586,23 @@ try {
       (_, i) => "Volume " + String(first + i).padStart(2, "0"),
     );
   await shelfPager.getByText("Página 1 de 3").waitFor();
+  assert.ok(await firstPage.isDisabled());
   assert.ok(await previousPage.isDisabled());
   assert.deepEqual(await shelfNames(), titles(1, 25));
   assert.equal(
     await shelfGrid.locator('[data-shelf-cover-id="shelf-cover-next"]').count(),
     0,
   );
+  await page.setViewportSize({ width: 390, height: 800 });
+  await lastPage.click();
+  await shelfPager.getByText("Página 3 de 3").waitFor();
+  assert.deepEqual(await shelfNames(), titles(51, 6));
+  assert.ok(await lastPage.isDisabled());
+  await firstPage.press("Enter");
+  await shelfPager.getByText("Página 1 de 3").waitFor();
+  assert.deepEqual(await shelfNames(), titles(1, 25));
+  await page.setViewportSize({ width: 1380, height: 900 });
+
   await nextPage.click();
   await shelfPager.getByText("Página 2 de 3").waitFor();
   assert.deepEqual(await shelfNames(), titles(26, 25));
@@ -630,7 +643,7 @@ try {
     shelfOffset,
   );
 
-  await nextPage.click();
+  await lastPage.click();
   await shelfPager.getByText("Página 3 de 3").waitFor();
   assert.deepEqual(await shelfNames(), titles(51, 6));
   assert.ok(await nextPage.isDisabled());

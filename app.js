@@ -2730,11 +2730,14 @@ function paginateMangaShelf(pane, tab, grid, folders) {
   const pageCount = Math.max(1, Math.ceil(folders.length / MANGA_SHELF_PAGE_SIZE));
   const page = Math.min(tab.shelfPage, pageCount);
   pane.shelfPage = page;
+  pane.shelfPageCount = pageCount;
   pane.shelfPagination.hidden = pageCount === 1;
   if (pageCount > 1) {
     if (grid.nextElementSibling !== pane.shelfPagination) grid.after(pane.shelfPagination);
+    pane.shelfFirst.disabled = page === 1;
     pane.shelfPrevious.disabled = page === 1;
     pane.shelfNext.disabled = page === pageCount;
+    pane.shelfLast.disabled = page === pageCount;
     const status = `Página ${page} de ${pageCount}`;
     if (pane.shelfPageStatus.textContent !== status) pane.shelfPageStatus.textContent = status;
   }
