@@ -22,6 +22,8 @@ export function installLibraryPanes(host, scrollArea, api) {
       folders: part("folders"),
       folderGrid: part("folder-grid"),
       folderCount: part("folder-count"),
+      folderLabel: part("folder-label"),
+      artistIntro: part("artist-intro"),
       shelfPagination: part("shelf-pagination"),
       shelfFirst: part("shelf-first"),
       shelfPrevious: part("shelf-previous"),
@@ -140,6 +142,9 @@ export function installLibraryPanes(host, scrollArea, api) {
     pane.files = null;
     pane.grid.replaceChildren();
     pane.folderGrid.replaceChildren();
+    pane.artistIntro.replaceChildren();
+    pane.artistIntro.hidden = true;
+    delete pane.element.dataset.artistRole;
     pane.element.classList.remove("drop-target", "is-active");
     pane.element.inert = true;
     pane.element.hidden = true;

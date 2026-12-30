@@ -13,6 +13,7 @@
     "vendor:hash": "node scripts/vendor-hash.mjs",
     "test": "node --test tests/*.test.mjs backend/test/*.test.mjs",
     "test:tabs": "node tests/library-tabs-browser.mjs",
+    "test:artists": "node tests/artist-gallery-browser.mjs",
     "test:manga": "node tests/manga-browser.mjs",
     "check": "node --check app.js && node --check modules/local-store.js && node --check modules/interface.js && node --check modules/library-tabs.js && node --check modules/library-tab-bar.js && node --check modules/library-panes.js && node --check modules/library-transfer.js && npm run backend:check"
   },

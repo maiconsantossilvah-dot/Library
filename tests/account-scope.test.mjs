@@ -166,5 +166,26 @@ test("app: escopo persistido isola hall, busca, capas e pastas; inclusão vincul
     document.getElementById("lightbox").classList.contains("active"),
     false,
   );
+  await store.setDoc(store.doc(db, "vault_folders", "artists"), {
+    name: "Acervo", accountSlot: "ac1", subfolderLayout: "artists",
+  });
+  await store.updateDoc(store.doc(db, "vault_folders", "linked"), {
+    parentId: "artists", artistAppearance: { banner: true, layout: "grid" },
+  });
+  scope.value = "ac1";
+  scope.dispatchEvent(new w.Event("change"));
+  await tick();
+  assert.equal(document.querySelector(".library-pane.is-active").dataset.artistRole, "artist-gallery");
+  assert.deepEqual(errors, []);
+  assert.match(document.getElementById("fileGrid").textContent, /Somente conta A/);
+  assert.doesNotMatch(document.getElementById("fileGrid").textContent, /Somente conta B/);
+  assert.equal(document.querySelector(".artist-banner [data-drive-file-id]"), null,
+    "o banner não usa a capa vinculada de uma conta fora do escopo");
+  const galleryInclude = document.getElementById("includeLinkedAccounts");
+  galleryInclude.checked = true;
+  galleryInclude.dispatchEvent(new w.Event("change"));
+  assert.match(document.getElementById("fileGrid").textContent, /Somente conta B/);
+  assert.equal(document.querySelector(".artist-banner [data-drive-file-id]"), null,
+    "ampliar explicitamente a grade não amplia o escopo do banner");
   assert.deepEqual(errors, []);
 });

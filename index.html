@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="pt-BR">
   <head>
     <meta charset="UTF-8" />
@@ -622,6 +622,8 @@
                 <h2 id="currentFolderTitle">Todos os arquivos</h2>
                 <p id="currentFolderMeta">Seu acervo completo.</p>
               </div>
+              <div class="folder-header-actions">
+                <button class="utility-btn" id="editCurrentFolderAppearance" type="button" hidden>Aparência</button>
               <button
                 class="folder-create-action"
                 id="createSubfolderBtn"
@@ -632,8 +634,20 @@
                 <span aria-hidden="true" data-icon="Plus"></span
                 ><span id="createSubfolderLabel">Nova pasta</span>
               </button>
+              </div>
             </header>
             <div class="workspace-toolbar">
+              <div class="artist-view-controls" id="artistViewControls" hidden>
+                <button class="utility-btn" id="artistToggleFiles" type="button">Arquivos</button>
+                <label class="artist-layout-control" id="artistLayoutControl">
+                  <span class="sr-only">Layout da galeria</span>
+                  <select class="sort-select" id="artistLayoutSelect">
+                    <option value="justified">Linhas justificadas</option>
+                    <option value="masonry">Masonry</option>
+                    <option value="grid">Grade uniforme</option>
+                  </select>
+                </label>
+              </div>
               <div
                 class="library-scope-tabs"
                 role="group"
@@ -844,6 +858,7 @@
                   </div>
                   <span class="library-pane-caption" data-pane-part="caption"></span>
                 </header>
+                <div class="artist-intro" data-pane-part="artist-intro" hidden></div>
                 <section
                   class="folder-children-section"
                   id="folderChildrenSection" data-pane-part="folders"
@@ -851,7 +866,7 @@
                   aria-label="Subpastas"
                 >
                   <div class="folder-children-heading">
-                    <span class="eyebrow">Pastas</span>
+                    <span class="eyebrow" data-pane-part="folder-label">Pastas</span>
                     <span id="folderChildrenCount" data-pane-part="folder-count">0 subpastas</span>
                   </div>
                   <div class="folder-children-grid" id="folderChildrenGrid" data-pane-part="folder-grid"></div>

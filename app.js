@@ -1,4 +1,4 @@
-﻿// ============================================================
+// ============================================================
 // VAULT - app.js  v2
 // + Selecao em lote   + Subpastas   + Favoritos   + Botao config
 // ============================================================
@@ -30,6 +30,8 @@ import {
 import { createHall } from "./modules/hall.js";
 import { planFolderLinks } from "./modules/linked-folders.js";
 import { mountVirtualCatalog } from "./modules/virtual-catalog.js";
+import { artworkRatio, mountJustifiedGallery } from "./modules/justified-gallery.js";
+import { artistAppearance, artistLayout, folderTemplate } from "./modules/folder-templates.js";
 import {
   readThumbnailCache,
   saveThumbnail,
@@ -1971,24 +1973,51 @@ async function editFolderLinks(folder) {
 async function editFolderLayout(folder) {
   const layout = folder.grid?.layout || "";
   const aspect = folder.grid?.aspect || "";
-  const values = await openFieldsDialog({
+  const appearance = artistAppearance(folder.artistAppearance);
+  const changesPromise = openFieldsDialog({
     title: `Aparência: ${folder.name}`,
     fields: [
       {
         name: "subfolderLayout",
-        label: "Visual das subpastas",
+        label: "Experiência da pasta",
         type: "select",
-        value: ["manga", "standard"].includes(folder.subfolderLayout)
+        value: ["artists", "manga", "standard"].includes(folder.subfolderLayout)
           ? folder.subfolderLayout : "",
         options: [
           { value: "", label: "Herdar da pasta pai" },
+          { value: "artists", label: "Artistas · catálogo nesta pasta" },
           { value: "manga", label: "Estante de mangás" },
-          { value: "standard", label: "Padrão" },
+          { value: "standard", label: "Pasta convencional" },
         ],
       },
       {
+        name: "artLayout",
+        label: "Layout padrão da galeria",
+        type: "select",
+        value: appearance.layout,
+        options: [
+          { value: "justified", label: "Linhas justificadas" },
+          { value: "masonry", label: "Masonry" },
+          { value: "grid", label: "Grade uniforme" },
+        ],
+      },
+      {
+        name: "artDescription",
+        label: "Descrição da pasta (opcional)",
+        type: "textarea",
+        rows: 2,
+        maxlength: 320,
+        value: appearance.description,
+      },
+      {
+        name: "artBanner",
+        label: "Usar a capa da pasta como banner",
+        type: "checkbox",
+        value: appearance.banner,
+      },
+      {
         name: "layout",
-        label: "Layout dos arquivos",
+        label: "Layout da vista Arquivos",
         type: "select",
         value: layout,
         options: [
@@ -2018,9 +2047,36 @@ async function editFolderLayout(folder) {
       },
     ],
   });
+  const templateField = formModalBody.querySelector('[data-field="subfolderLayout"]');
+  const inherited = folderTemplate(folder.parentId, getFolder).template;
+  const syncFields = () => {
+    const selected = templateField.value || inherited;
+    for (const name of ["artLayout", "artDescription", "artBanner"]) {
+      const field = formModalBody.querySelector('[data-field="' + name + '"]');
+      const label = field.closest("label");
+      label.classList.toggle("folder-appearance-field-hidden",
+        selected !== "artists" || (name === "artLayout" && templateField.value === "artists"));
+    }
+  };
+  templateField.onchange = syncFields;
+  syncFields();
+  const values = await changesPromise;
   if (!values) return;
 
   const changes = { subfolderLayout: values.subfolderLayout || null };
+  if ((values.subfolderLayout || inherited) === "artists") {
+    changes.artistAppearance = {
+      ...getFolder(folder.id)?.artistAppearance,
+      ...artistAppearance({
+        layout: values.artLayout, description: values.artDescription, banner: values.artBanner,
+      }),
+    };
+    if (navState.folderId === folder.id && values.artLayout !== appearance.layout &&
+        libraryTabs.active.artistView !== "files") {
+      libraryTabs.active.artistView = "";
+      persistNavigationMemory();
+    }
+  }
   if (values.clear) {
     changes.grid = null;
   } else if (values.layout !== layout || values.aspect !== aspect) {
@@ -2672,7 +2728,20 @@ const CONTENT_STRATEGIES = {
 function updateLibraryWorkspaceHeader(directFiles) {
   const isRoot = navState.folderId === ROOT_ID;
   const folder = isRoot ? null : getFolder(navState.folderId);
-  const directFolders = getFolderChildren(navState.folderId).length;
+  const children = getFolderChildren(navState.folderId);
+  const directFolders = children.length;
+  const artistContext = artistViewFor(libraryTabs.active);
+  const artistFolder = artistContext?.template === "artists";
+  const artistPresentation = artistFolder && !artistContext.files;
+  filesWorkspace.classList.toggle("artist-presentation", artistPresentation);
+  filesWorkspace.classList.toggle("artist-catalog-active",
+    artistPresentation && artistContext.role === "artist-catalog");
+  $("editCurrentFolderAppearance").hidden = isRoot || !folder;
+  $("artistViewControls").hidden = !artistFolder;
+  $("artistLayoutControl").hidden = !artistPresentation || artistContext.role === "artist-catalog";
+  $("artistToggleFiles").textContent = artistPresentation ? "Arquivos"
+    : artistContext?.role === "artist-catalog" ? "Catálogo" : "Galeria";
+  if (artistContext) $("artistLayoutSelect").value = artistContext.layout;
   const scopeTitle = {
     favorites: "Favoritos",
     recent: "Recentes",
@@ -2700,7 +2769,12 @@ function updateLibraryWorkspaceHeader(directFiles) {
   if (currentFolderMeta) {
     const fileText = `${directFiles} arquivo${directFiles === 1 ? "" : "s"}`;
     const folderText = `${directFolders} subpasta${directFolders === 1 ? "" : "s"}`;
-    currentFolderMeta.textContent = isRoot
+    currentFolderMeta.textContent = artistPresentation
+      ? artistContext.role === "artist-catalog"
+        ? artistCatalogSummary(children)
+        : [directFiles ? String(directFiles) + (directFiles === 1 ? " obra" : " obras") : "",
+          directFolders ? String(directFolders) + (directFolders === 1 ? " coleção" : " coleções") : ""].filter(Boolean).join(" · ")
+      : isRoot
       ? `${fileText} · ${activeAccountView === "all" ? "Todas as contas" : accountLabel(activeAccountView, false)}`
       : `${fileText} · ${folderText} nesta pasta.`;
   }
@@ -2723,16 +2797,49 @@ function shouldShowFolderChildren(tab) {
     !Object.values(advancedFilters).some(Boolean);
 }
 
-function usesMangaShelf(folderId) {
-  const visited = new Set();
-  let folder = getFolder(folderId);
-  while (folder && !visited.has(folder.id)) {
-    if (folder.subfolderLayout === "manga") return true;
-    if (folder.subfolderLayout === "standard") return false;
-    visited.add(folder.id);
-    folder = getFolder(folder.parentId);
+const learnedArtworkRatios = new Map();
+
+function artistViewFor(tab, context = folderTemplate(tab.folderId, getFolder)) {
+  if (context.template !== "artists" || tab.contentScope !== "all" ||
+      currentSearch || activeSearchTags.size || minimumRating ||
+      Object.values(advancedFilters).some(Boolean)) return null;
+  const appearance = artistAppearance(getFolder(tab.folderId)?.artistAppearance);
+  return {
+    ...context,
+    ...appearance,
+    files: tab.artistView === "files",
+    layout: tab.artistView && tab.artistView !== "files"
+      ? artistLayout(tab.artistView) : appearance.layout,
+  };
+}
+
+function renderArtistIntro(pane, folder, artist) {
+  const intro = pane.artistIntro;
+  intro.replaceChildren();
+  intro.hidden = true;
+  if (!artist || !folder || (!artist.banner && !artist.description)) return;
+  if (artist.banner) {
+    const { coverUrl, driveCover } = resolveFolderCover(folder);
+    if (coverUrl && (!driveCover || driveManager?.isConnected(recordAccountSlot(driveCover)))) {
+      const banner = document.createElement("div");
+      banner.className = "artist-banner";
+      banner.setAttribute("aria-hidden", "true");
+      const image = document.createElement("img");
+      image.src = coverUrl;
+      image.alt = "";
+      image.loading = "lazy";
+      if (driveCover) image.dataset.driveFileId = driveCover.id;
+      banner.append(image);
+      intro.append(banner);
+      hydrateDriveThumbnails(banner);
+    }
   }
-  return false;
+  if (artist.description) {
+    const description = document.createElement("p");
+    description.textContent = artist.description;
+    intro.append(description);
+  }
+  intro.hidden = !intro.childElementCount;
 }
 
 const MANGA_SHELF_PAGE_SIZE = 25;
@@ -2764,13 +2871,38 @@ function changeMangaShelfPage(tab, page) {
   persistNavigationMemory();
 }
 
-function renderFolderChildrenSection(pane, children, total, mangaShelf) {
+function artistCatalogSummary(children) {
+  const artists = children.filter((folder) => folderTemplate(folder.id, getFolder).role === "artist-gallery").length;
+  const other = children.length - artists;
+  return [artists ? artists + (artists === 1 ? " artista" : " artistas") : "",
+    other ? other + (other === 1 ? " pasta" : " pastas") : ""].filter(Boolean).join(" · ");
+}
+
+function renderFolderChildrenSection(pane, children, total, mangaShelf, role) {
   pane.folders.hidden = total === 0;
   pane.folderCount.textContent = String(total);
   pane.folderGrid.classList.toggle("manga-shelf", mangaShelf);
-  pane.folderGrid.replaceChildren(...children.map((folder) =>
-    makeFolderCard(folder, countFilesInFolder(folder.id), mangaShelf),
-  ));
+  pane.folderGrid.classList.toggle("artist-catalog", role === "artist-catalog");
+  pane.folderGrid.classList.toggle("artist-collections", !!role && role !== "artist-catalog");
+  const catalog = role === "artist-catalog";
+  const otherTemplates = catalog && children.some((folder) =>
+    folderTemplate(folder.id, getFolder).role !== "artist-gallery");
+  pane.folderLabel.textContent = catalog ? otherTemplates ? "Artistas e pastas" : "Artistas"
+    : role ? "Coleções" : "Pastas";
+  pane.folderGrid.replaceChildren(...children.map((folder) => {
+    const card = makeFolderCard(folder, role ? null : countFilesInFolder(folder.id), mangaShelf);
+    if (catalog) {
+      const child = folderTemplate(folder.id, getFolder);
+      if (child.role !== "artist-gallery") {
+        const detail = document.createElement("span");
+        detail.className = "artist-folder-kind";
+        detail.textContent = child.template === "manga" ? "Estante de mangás"
+          : child.template === "artists" ? "Catálogo de artistas" : "Pasta";
+        card.querySelector(".folder-card-main").append(detail);
+      }
+    }
+    return card;
+  }));
   hydrateDriveThumbnails(pane.folderGrid);
 }
 
@@ -2790,7 +2922,7 @@ function renderGrid({ preservePanes = false, refreshTabId } = {}) {
   const pane = libraryPaneView?.get(tab.id);
   const contentFiles = pane?.files || getContentFiles(tab);
   if (!lightbox.classList.contains("active"))
-    lightboxFiles = tab.viewMode === "folders" ? [] : contentFiles;
+    lightboxFiles = tab.viewMode === "folders" && !pane?.element.dataset.artistRole ? [] : contentFiles;
   updateLibraryWorkspaceHeader(contentFiles.length);
   setActiveFilterChip(tab.contentScope);
   setViewButtonState(tab.viewMode);
@@ -2806,9 +2938,15 @@ function renderGrid({ preservePanes = false, refreshTabId } = {}) {
 }
 
 function renderLibraryPane(pane, tab, scopeGrid) {
-  const mangaShelf = usesMangaShelf(tab.folderId);
-  const isFoldersView = tab.viewMode === "folders";
-  const showFolders = isFoldersView || shouldShowFolderChildren(tab);
+  const context = folderTemplate(tab.folderId, getFolder);
+  const artistView = artistViewFor(tab, context);
+  const artist = artistView?.files ? null : artistView;
+  const mangaShelf = context.role === "manga-shelf";
+  const isFoldersView = !artist && tab.viewMode === "folders";
+  const showFolders = artist || isFoldersView || shouldShowFolderChildren(tab);
+  if (artist) pane.element.dataset.artistRole = artist.role;
+  else delete pane.element.dataset.artistRole;
+  renderArtistIntro(pane, getFolder(tab.folderId), artist);
   const folders = showFolders ? getFolderChildren(tab.folderId).filter(folderMatchesSearch) : [];
   const paginate = mangaShelf && showFolders;
   if (!paginate) pane.shelfPagination.hidden = true;
@@ -2816,26 +2954,42 @@ function renderLibraryPane(pane, tab, scopeGrid) {
     ? paginateMangaShelf(pane, tab, isFoldersView ? pane.grid : pane.folderGrid, folders)
     : folders;
   renderFolderChildrenSection(pane, isFoldersView ? [] : visibleFolders,
-    isFoldersView ? 0 : folders.length, mangaShelf);
+    isFoldersView ? 0 : folders.length, mangaShelf, artist?.role);
   const fileGrid = pane.grid;
   applyGridAppearance(fileGrid, tab, scopeGrid);
   fileGrid.replaceChildren();
-  fileGrid.className = getGridClassName(tab);
+  fileGrid.className = artist ? "grid catalog-grid artist-gallery" : getGridClassName(tab);
   pane.dispose = null;
-  pane.files = getContentFiles(tab);
+  const filesHere = getContentFiles(tab);
+  pane.files = artist?.role === "artist-catalog" ? []
+    : artist ? filesHere.filter((file) => file.fileType === "image") : filesHere;
+  if (artist) {
+    fileGrid.dataset.layout = artist.layout;
+    fileGrid.dataset.aspect = artist.layout === "grid" ? "square" : "original";
+    fileGrid.dataset.density = "";
+    fileGrid.style.setProperty("--catalog-gap", "6px");
+  }
 
   fileGrid.classList.toggle("manga-shelf", isFoldersView && mangaShelf);
   const items = isFoldersView ? visibleFolders : pane.files;
   const renderCard = isFoldersView
     ? (folder) => makeFolderCard(folder, countFilesInFolder(folder.id), mangaShelf)
-    : (file) => makeFileCard(file, tab);
-  if (items.length > 180 && tab.viewMode === "grid" && fileGrid.dataset.layout === "grid") {
+    : (file) => makeFileCard(file, tab, !!artist);
+  if (artist?.layout === "justified" && items.length) {
+    pane.dispose = mountJustifiedGallery(fileGrid, items, {
+      viewport: libraryTabs.split ? pane.element : $("content"),
+      renderCard,
+      hydrate: hydrateDriveThumbnails,
+      learned: learnedArtworkRatios,
+    });
+  }
+  if (items.length > 180 && (artist || tab.viewMode === "grid") && fileGrid.dataset.layout === "grid") {
     pane.dispose = mountVirtualCatalog(fileGrid, items, renderCard, hydrateDriveThumbnails);
   }
   if (!pane.dispose) {
     const visibleItems = isFoldersView && paginate ? items : items.slice(0, tab.visibleLimit);
-    const timeline = tab.viewMode === "timeline" ||
-      (tab.viewMode === "grid" && fileGrid.dataset.layout === "timeline");
+    const timeline = !artist && (tab.viewMode === "timeline" ||
+      (tab.viewMode === "grid" && fileGrid.dataset.layout === "timeline"));
     const elements = [];
     if (timeline) renderTimelineItems(visibleItems, elements, renderCard);
     else visibleItems.forEach((item) => elements.push(renderCard(item)));
@@ -2844,9 +2998,16 @@ function renderLibraryPane(pane, tab, scopeGrid) {
   }
   const remaining = isFoldersView && paginate ? 0 : items.length - tab.visibleLimit;
   const itemCount = isFoldersView ? folders.length : items.length;
-  pane.heading.hidden = itemCount === 0;
+  pane.heading.hidden = itemCount === 0 || !!artist;
   pane.heading.textContent = (isFoldersView ? "Pastas" : "Arquivos") + " · " + itemCount;
   updateEmptyState(pane, tab, items.length + (isFoldersView ? 0 : folders.length));
+  if (artist && !items.length && !folders.length) {
+    pane.emptyTitle.textContent = artist.role === "artist-catalog"
+      ? "Nenhum artista nesta pasta" : "Nenhuma imagem nesta galeria";
+    pane.emptySub.textContent = artist.role === "artist-catalog"
+      ? "Crie uma subpasta para abrir a galeria do artista."
+      : "Adicione imagens ou abra Arquivos para ver outros formatos.";
+  }
   pane.more.style.display = !pane.dispose && remaining > 0 ? "inline-flex" : "none";
   if (remaining > 0) pane.more.textContent = "Carregar mais (" + Math.min(PAGE_SIZE, remaining) + ")";
   const stopCoverPreviews = mangaShelf && shelfCoverPreviews.observe(pane.element);
@@ -3416,13 +3577,15 @@ async function clearLocalSearchIndex() {
 }
 
 // ??? File Card ????????????????????????????????????????????
-function makeFileCard(file, tab = libraryTabs.active) {
+let artworkLightboxOpener = null;
+
+function makeFileCard(file, tab = libraryTabs.active, artwork = false) {
   const card = document.createElement("div");
   const typeLabel =
     { image: "IMG", video: "VID", document: "DOC" }[file.fileType] || "FILE";
   const mediaLayout = getMediaLayout(file);
   const isMedia = file.fileType === "image" || file.fileType === "video";
-  const description = String(file.description || "").trim();
+  const description = artwork ? "" : String(file.description || "").trim();
   card.className =
     "file-card" +
     (file.favorite ? " is-favorite" : "") +
@@ -3432,6 +3595,11 @@ function makeFileCard(file, tab = libraryTabs.active) {
     (isDuplicateFile(file) ? " is-duplicate" : "") +
     (tab.selectedIds.has(file.id) ? " selected" : "") +
     (isMedia ? ` media-${mediaLayout.orientation}` : "");
+
+  if (artwork) {
+    card.dataset.artworkId = file.id;
+    card.style.setProperty("--artwork-ratio", String(artworkRatio(file) || learnedArtworkRatios.get(file.id) || 1));
+  }
 
   let thumbHtml = "";
   if (file.fileType === "image") {
@@ -3457,12 +3625,12 @@ function makeFileCard(file, tab = libraryTabs.active) {
 
   const favClass = file.favorite ? "fav-btn active" : "fav-btn";
   const favTitle = file.favorite ? "Remover dos favoritos" : "Favoritar";
-  const tags = normalizeTagEntries(file.tags);
+  const tags = artwork ? [] : normalizeTagEntries(file.tags);
   const isTrash = tab.contentScope === "trash" || file.deletedAt;
   const priorityLabel =
     { important: "Importante", critical: "Muito importante" }[file.priority] ||
     "";
-  const folderLabel = getFolderPathLabel(file.folderId);
+  const folderLabel = artwork ? "" : getFolderPathLabel(file.folderId);
   const automaticLabels = [
     file.isScreenshot ? "Captura de tela" : "",
     file.suggestedAlbumLabel || "",
@@ -3474,10 +3642,10 @@ function makeFileCard(file, tab = libraryTabs.active) {
   const thumbBlock = `
     <div class="file-thumb">
       ${thumbHtml}
-      <span class="file-type-badge">${typeLabel}</span>
-      <span class="account-badge file-account-badge" style="--account-color:${/^#[\da-f]{6}$/i.test(accountIdentities[recordAccountSlot(file)]?.color) ? accountIdentities[recordAccountSlot(file)].color : "var(--accent)"}">${esc(accountBadge(file))}</span>
+      ${artwork ? "" : `<span class="file-type-badge">${typeLabel}</span>
+      <span class="account-badge file-account-badge" style="--account-color:${/^#[\da-f]{6}$/i.test(accountIdentities[recordAccountSlot(file)]?.color) ? accountIdentities[recordAccountSlot(file)].color : "var(--accent)"}">${esc(accountBadge(file))}</span>`}
       <button class="${favClass}" title="${favTitle}" aria-label="${favTitle}" aria-pressed="${!!file.favorite}">${icon("Star")}</button>
-      ${isMedia && !isTrash ? `<button type="button" class="hall-pin-btn" aria-label="Fixar ou editar destaque" aria-pressed="${!!pinFor(file, activeAccountView)}" title="Fixar ou editar destaque">${icon("Pin")}</button>` : ""}
+      ${!artwork && isMedia && !isTrash ? `<button type="button" class="hall-pin-btn" aria-label="Fixar ou editar destaque" aria-pressed="${!!pinFor(file, activeAccountView)}" title="Fixar ou editar destaque">${icon("Pin")}</button>` : ""}
       <button type="button" class="select-checkbox" aria-label="Selecionar ${esc(file.name)}" aria-pressed="${tab.selectedIds.has(file.id)}"><span class="chk">${icon(tab.selectedIds.has(file.id) ? "Check" : "Square")}</span></button>
     </div>`;
 
@@ -3494,9 +3662,10 @@ function makeFileCard(file, tab = libraryTabs.active) {
                <div class="file-action-menu" role="menu">
                  <button class="file-menu-item permanent-delete" type="button" role="menuitem">Excluir definitivo</button>
                </div>`
-              : `<button class="file-action-btn download-btn" title="Baixar arquivo" aria-label="Baixar ${esc(file.name)}" type="button">${icon("Download")}</button>
+              : `${artwork ? "" : `<button class="file-action-btn download-btn" title="Baixar arquivo" aria-label="Baixar ${esc(file.name)}" type="button">${icon("Download")}</button>`}
                <button class="file-action-btn action-menu-btn" title="Mais opções" aria-label="Mais opções" aria-expanded="false" type="button">${icon("MoreHorizontal")}</button>
                <div class="file-action-menu" role="menu">
+                 ${artwork ? `<button class="file-menu-item download-btn" type="button" role="menuitem">Baixar</button>` : ""}
                  <button class="file-menu-item move-btn" type="button" role="menuitem">Mover para pasta</button>
                  <button class="file-menu-item description-btn" type="button" role="menuitem">Descrição</button>
                  <button class="file-menu-item rename-btn" type="button" role="menuitem">Renomear</button>
@@ -3513,7 +3682,7 @@ function makeFileCard(file, tab = libraryTabs.active) {
           }
         </div>
       </div>
-      <div class="file-card-details">
+      ${artwork ? "" : `<div class="file-card-details">
         ${file.rating ? `<span class="file-rating" aria-label="${file.rating} estrelas">${"★".repeat(file.rating)}</span>` : ""}
         ${dateSummary(file) ? `<span class="date-summary">${esc(dateSummary(file))}</span>` : ""}
         <span class="file-size">${isTrash ? "Lixeira" : fmtSize(file.size)}</span>
@@ -3526,9 +3695,10 @@ function makeFileCard(file, tab = libraryTabs.active) {
         ${!isMedia && description ? `<p class="file-description">${esc(description)}</p>` : ""}
         ${customFieldSummary(file) ? `<p class="file-description">${esc(customFieldSummary(file))}</p>` : ""}
         ${tags.length ? `<div class="tag-row">${renderTagPills(tags, { interactive: true })}</div>` : ""}
-      </div>
+      </div>`}
     </div>`;
 
+  if (artwork) card.querySelector(".file-name").setAttribute("aria-label", file.name);
   const actionMenuBtn = card.querySelector(".action-menu-btn");
   const actionMenu = card.querySelector(".file-action-menu");
   actionMenuBtn?.addEventListener("click", (e) => {
@@ -3632,8 +3802,13 @@ function makeFileCard(file, tab = libraryTabs.active) {
       openAccountsModal();
       return;
     }
-    openLightbox(file);
+    openLightbox(file, artwork ? { id: file.id, tabId: tab.id } : null);
   };
+  if (artwork) card.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    if (actionMenuBtn.getAttribute("aria-expanded") !== "true") actionMenuBtn.click();
+    actionMenuBtn.focus({ preventScroll: true });
+  });
   card.draggable = !isTrash;
   card.addEventListener("dragstart", (e) => {
     const ids = tab.selectedIds.has(file.id) ? [...tab.selectedIds] : [file.id];
@@ -3677,7 +3852,11 @@ function makeFileCard(file, tab = libraryTabs.active) {
   ) {
     mediaEl.addEventListener(
       "load",
-      () => applyLoadedMediaOrientation(card, mediaEl),
+      () => {
+        applyLoadedMediaOrientation(card, mediaEl);
+        if (artwork && mediaEl.naturalHeight)
+          card.style.setProperty("--artwork-ratio", String(mediaEl.naturalWidth / mediaEl.naturalHeight));
+      },
       { once: true },
     );
     mediaEl.addEventListener(
@@ -4028,9 +4207,7 @@ function docIcon(name) {
 }
 
 // ??? Folder Card ??????????????????????????????????????????
-function makeFolderCard(folder, count, mangaShelf) {
-  const card = document.createElement("div");
-  card.className = "folder-card";
+function resolveFolderCover(folder, mangaShelf) {
   const coverCandidate = folder.coverFileId
     ? fileById.get(folder.coverFileId)
     : null;
@@ -4047,6 +4224,13 @@ function makeFolderCard(folder, count, mangaShelf) {
       : "";
   const coverUrl = customCover || folderCoverUrl(coverFile, mangaShelf);
   const driveCover = !customCover && isGoogleDriveRecord(coverFile) ? coverFile : null;
+  return { coverFile, coverUrl, driveCover };
+}
+
+function makeFolderCard(folder, count, mangaShelf) {
+  const card = document.createElement("div");
+  card.className = "folder-card";
+  const { coverFile, coverUrl, driveCover } = resolveFolderCover(folder, mangaShelf);
   const upgradeCover = mangaShelf && driveCover?.fileType === "image" &&
     !driveCover.customCover && !driveCover.coverFileId;
   const coverRatio =
@@ -4066,7 +4250,7 @@ function makeFolderCard(folder, count, mangaShelf) {
     <div class="folder-card-inner">
       <div class="folder-card-main">
         <button type="button" class="folder-card-name" title="${esc(folder.name)}">${esc(folder.name)}</button>
-        <span class="folder-card-count">${count} arquivo${count === 1 ? "" : "s"}${subCount ? ` · ${subCount} subpasta${subCount === 1 ? "" : "s"}` : ""}</span>
+        ${count === null ? "" : `<span class="folder-card-count">${count} arquivo${count === 1 ? "" : "s"}${subCount ? ` · ${subCount} subpasta${subCount === 1 ? "" : "s"}` : ""}</span>`}
         ${normalizeTagEntries(folder.tags).length ? `<div class="folder-card-tags tag-row">${renderTagPills(folder.tags, { interactive: true })}</div>` : ""}
       </div>
       <button class="folder-card-menu-btn" type="button" title="Mais opcoes" aria-label="Mais opcoes" aria-expanded="false">${icon("MoreHorizontal")}</button>
@@ -4518,7 +4702,11 @@ function updateBulkBar() {
 }
 
 function getVisibleSelectableFiles() {
-  return lightboxFiles.slice(0, libraryTabs.active.visibleLimit).filter((f) => !f.deletedAt);
+  const tab = libraryTabs.active;
+  const gallery = libraryPaneView?.get(tab.id)?.grid;
+  if (gallery?.classList.contains("artist-gallery") && gallery.dataset.layout === "justified")
+    return lightboxFiles.filter((file) => !file.deletedAt);
+  return lightboxFiles.slice(0, tab.visibleLimit).filter((file) => !file.deletedAt);
 }
 
 $("viewSelect").onclick = () => {
@@ -6674,11 +6862,12 @@ function scheduleLightboxPrefetch() {
   }, 180);
 }
 
-function openLightbox(file) {
+function openLightbox(file, artworkOpener = artworkLightboxOpener) {
   const sameFile =
     lightbox.classList.contains("active") &&
     currentLightboxFile()?.id === file.id;
   closeLightbox();
+  artworkLightboxOpener = artworkOpener;
   const generation = ++lightboxGeneration;
   lightboxIndex = lightboxFiles.findIndex((item) => item.id === file.id);
   if (lightboxIndex < 0) {
@@ -7357,6 +7546,15 @@ document.onkeydown = (e) => {
     navigateLightbox(1);
 };
 function closeLightbox() {
+  const artworkOpener = artworkLightboxOpener;
+  artworkLightboxOpener = null;
+  if (artworkOpener && lightbox.classList.contains("active")) requestAnimationFrame(() => {
+    if (document.documentElement.dataset.concealed === "true" ||
+        lightbox.classList.contains("active") || libraryTabs.active.id !== artworkOpener.tabId) return;
+    const pane = libraryPaneView?.get(artworkOpener.tabId)?.element;
+    const card = pane?.querySelector('[data-artwork-id="' + CSS.escape(artworkOpener.id) + '"] .file-name');
+    (card || pane)?.focus({ preventScroll: true });
+  });
   const closingFile = currentLightboxFile(),
     closingVideo = lightboxInner.querySelector("video");
   if (
@@ -8797,6 +8995,26 @@ function setContentFilter(filterKey) {
   renderGrid();
   persistNavigationMemory();
 }
+
+$("editCurrentFolderAppearance").onclick = () => {
+  const folder = getFolder(navState.folderId);
+  if (folder) editFolderLayout(folder).catch((e) => showToast(e.message, "error"));
+};
+function changeArtistView(view) {
+  libraryPaneView?.capture();
+  const tab = libraryTabs.active;
+  if ((tab.artistView === "files") !== (view === "files")) {
+    tab.selectedIds.clear();
+    tab.selectMode = false;
+  }
+  tab.artistView = view;
+  tab.scrollTop = 0;
+  tab.visibleLimit = PAGE_SIZE;
+  renderGrid({ preservePanes: true, refreshTabId: tab.id });
+  persistNavigationMemory();
+}
+$("artistLayoutSelect").onchange = (event) => changeArtistView(artistLayout(event.target.value));
+$("artistToggleFiles").onclick = () => changeArtistView(libraryTabs.active.artistView === "files" ? "" : "files");
 
 $("viewGrid").onclick = () => setViewMode("grid");
 $("viewList").onclick = () => setViewMode("list");

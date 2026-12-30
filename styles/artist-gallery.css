@@ -1,0 +1,349 @@
+.vault-reimagined .folder-header-actions,
+.vault-reimagined .artist-view-controls,
+.vault-reimagined .artist-layout-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vault-reimagined :is(.folder-header-actions, .artist-view-controls, .artist-intro) [hidden],
+.vault-reimagined :is(.artist-view-controls, .artist-intro)[hidden],
+.vault-reimagined #formModal .folder-appearance-field-hidden {
+  display: none;
+}
+
+.vault-reimagined .files-workspace:has(.library-pane[data-artist-role]:not([hidden]):not(.is-parked)) {
+  width: 100%;
+  max-width: none;
+}
+
+.vault-reimagined .artist-presentation :is(.library-scope-tabs, .view-toggle, .toolbar-actions) {
+  display: none;
+}
+
+.vault-reimagined .artist-presentation #currentFolderTitle {
+  font: 500 3rem / 1.04 "DM Serif Display", Georgia, serif;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+
+.vault-reimagined .artist-presentation #currentFolderMeta:empty {
+  display: none;
+}
+
+.vault-reimagined .artist-presentation .workspace-toolbar {
+  margin-bottom: 14px;
+}
+
+.vault-reimagined .artist-view-controls select {
+  display: block;
+  min-height: 36px;
+}
+
+.vault-reimagined .artist-intro {
+  margin-bottom: 18px;
+}
+
+.vault-reimagined .artist-intro p {
+  max-width: 68ch;
+  margin: 10px 0 0;
+  color: var(--vault-secondary);
+  font: 400 15px/1.55 var(--vault-font);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.vault-reimagined .artist-banner {
+  height: min(26vh, 280px);
+  min-height: 120px;
+  overflow: hidden;
+  border-radius: var(--vault-radius-lg);
+  background: var(--vault-surface);
+}
+
+.vault-reimagined .artist-banner img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+html:is([data-discreet="hide"], [data-discreet="blur"]) .vault-reimagined .artist-banner {
+  display: none;
+}
+html:is([data-discreet="hide"], [data-discreet="blur"]) .vault-reimagined .artist-intro:has(.artist-banner):not(:has(p)) {
+  display: none;
+}
+
+.vault-reimagined .folder-children-grid.artist-catalog {
+  grid-template-columns: repeat(auto-fill, minmax(min(235px, 100%), 1fr));
+  gap: 14px;
+}
+
+.vault-reimagined .folder-children-grid.artist-catalog .folder-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: end;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  border: 1px solid var(--vault-border);
+  border-radius: var(--vault-radius-lg);
+  background: var(--vault-surface);
+}
+
+.vault-reimagined .folder-children-grid.artist-catalog .folder-card-cover {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: hidden;
+  aspect-ratio: 6 / 5;
+  min-height: 0;
+  border-radius: var(--vault-radius-lg) var(--vault-radius-lg) 0 0;
+}
+
+.vault-reimagined .folder-children-grid.artist-catalog .folder-card-cover:not(.has-cover):not(:has([data-drive-thumb-id])) {
+  display: contents;
+}
+
+.vault-reimagined .folder-children-grid.artist-catalog .folder-card-cover:not(.has-cover):not(:has([data-drive-thumb-id])) > span {
+  display: none;
+}
+
+.vault-reimagined .folder-children-grid.artist-catalog .folder-card-cover-btn {
+  position: absolute;
+  top: 8px;
+  right: 44px;
+  min-height: 28px;
+  padding: 3px 8px;
+  background: #111716dc;
+  color: #f0f5f2;
+  opacity: 0;
+}
+
+.vault-reimagined .folder-children-grid.artist-catalog .folder-card:is(:hover, :focus-within) .folder-card-cover-btn {
+  opacity: 1;
+}
+
+.vault-reimagined .folder-children-grid.artist-catalog .folder-card-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  object-fit: cover;
+}
+
+.vault-reimagined .folder-children-grid.artist-catalog .folder-card-inner {
+  width: 100%;
+  padding: 12px 14px;
+  background: none;
+}
+
+.vault-reimagined .folder-children-grid.artist-catalog .folder-card-name {
+  font-size: 17px;
+}
+
+.vault-reimagined :is(.artist-catalog, .artist-collections) .folder-card-tags {
+  display: none;
+}
+
+.vault-reimagined :is(.artist-catalog, .artist-collections) .folder-card:focus-within {
+  outline: 2px solid var(--vault-primary);
+  outline-offset: 2px;
+}
+
+.vault-reimagined .catalog-grid.artist-gallery {
+  max-width: none;
+}
+
+.vault-reimagined .catalog-grid.artist-gallery[data-layout="justified"] {
+  position: relative;
+  display: block;
+  min-width: 0;
+  overflow-anchor: none;
+}
+
+.vault-reimagined .catalog-grid.artist-gallery[data-layout="grid"] {
+  grid-template-columns: repeat(auto-fill, minmax(min(185px, 100%), 1fr));
+}
+
+.vault-reimagined .catalog-grid.artist-gallery[data-layout="masonry"] {
+  display: block;
+  columns: 185px 7;
+  column-gap: 6px;
+}
+
+.vault-reimagined .artist-gallery[data-layout="masonry"] .file-card {
+  display: inline-block;
+  margin: 0 0 6px;
+}
+
+.vault-reimagined .artist-gallery .file-card[data-artwork-id] {
+  padding: 0;
+  min-height: 0;
+  border: 0;
+  border-radius: 4px;
+  box-shadow: none;
+  background: var(--vault-elevated);
+  position: relative;
+  isolation: isolate;
+}
+
+.vault-reimagined .artist-gallery[data-layout="justified"] .file-card[data-artwork-id] {
+  position: absolute;
+  margin: 0;
+}
+
+.vault-reimagined .artist-gallery .file-card[data-artwork-id] :is(.file-media-frame, .file-media-frame > .file-thumb) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+}
+
+.vault-reimagined .artist-gallery[data-layout="justified"] .file-media-frame > .file-thumb {
+  aspect-ratio: auto;
+}
+
+.vault-reimagined .artist-gallery[data-layout="masonry"] .file-media-frame > .file-thumb {
+  aspect-ratio: clamp(0.2, var(--artwork-ratio, 1), 5);
+}
+
+.vault-reimagined .artist-gallery[data-layout="grid"] .file-media-frame > .file-thumb {
+  aspect-ratio: 1;
+}
+
+.vault-reimagined .artist-gallery .file-media-frame .file-thumb img {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  object-fit: contain;
+  transform: none;
+}
+
+.vault-reimagined .artist-gallery .file-media-frame .file-thumb > .thumb-icon {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.vault-reimagined .artist-gallery .file-card :is(.file-type-badge, .file-account-badge, .file-card-details, .file-meta, .hall-pin-btn) {
+  display: none;
+}
+
+.vault-reimagined .artist-gallery .file-card .file-info,
+.vault-reimagined .artist-gallery .file-card .file-card-heading {
+  display: contents;
+}
+
+.vault-reimagined .artist-gallery .file-card .file-name {
+  display: block;
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  font-size: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+}
+
+.vault-reimagined .artist-gallery .file-card .file-name::after {
+  content: attr(title);
+  position: absolute;
+  inset: auto 0 0;
+  padding: 8px 10px;
+  background: #111716d9;
+  color: #fff;
+  font: 500 13px/1.35 var(--vault-font);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.vault-reimagined .artist-gallery .file-card:focus-within .file-name::after,
+.vault-reimagined .artist-gallery .file-card:hover .file-name::after {
+  opacity: 1;
+}
+
+.vault-reimagined .artist-gallery .file-card .file-name:focus-visible,
+.vault-reimagined .artist-gallery .file-card.selected .file-name {
+  outline: 2px solid var(--vault-primary);
+  outline-offset: -2px;
+}
+
+.vault-reimagined .artist-gallery .file-card .file-actions {
+  position: absolute;
+  z-index: 4;
+  inset: 7px 7px auto auto;
+}
+
+.vault-reimagined .artist-gallery .file-card .action-menu-btn,
+.vault-reimagined .artist-gallery .file-card .fav-btn {
+  opacity: 0;
+}
+
+.vault-reimagined .artist-gallery .file-card .fav-btn {
+  top: auto;
+  right: 7px;
+  bottom: 36px;
+  z-index: 3;
+}
+
+.vault-reimagined .artist-gallery .file-card .select-checkbox {
+  z-index: 3;
+}
+
+.vault-reimagined .artist-gallery .file-card:is(:hover, :focus-within, .menu-open) :is(.action-menu-btn, .fav-btn) {
+  opacity: 1;
+}
+
+.vault-reimagined .artist-gallery .file-card .action-menu-btn {
+  background: #111716dc;
+  color: #f0f5f2;
+}
+
+.vault-reimagined .artist-gallery .file-card.menu-open {
+  z-index: 7;
+  overflow: visible;
+}
+
+
+.vault-reimagined .artist-catalog-active .sort-cluster {
+  display: none;
+}
+
+.vault-reimagined .folder-children-grid.artist-catalog .folder-card {
+  align-self: start;
+}
+
+.vault-reimagined .folder-children-grid.artist-catalog .folder-card-account {
+  position: absolute;
+  inset: auto auto 8px 8px;
+  opacity: 0;
+}
+
+.vault-reimagined .folder-children-grid.artist-catalog .folder-card:is(:hover, :focus-within) .folder-card-account {
+  opacity: 1;
+}
+
+.vault-reimagined .artist-folder-kind {
+  display: block;
+  margin-top: 4px;
+  color: var(--vault-secondary);
+  font: 400 12px/1.35 var(--vault-font);
+}
+

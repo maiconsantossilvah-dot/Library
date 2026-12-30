@@ -30,6 +30,8 @@ function location(value = {}) {
     scrollTop: Number.isFinite(value.scrollTop)
       ? Math.max(0, value.scrollTop)
       : 0,
+    artistView: ["justified", "masonry", "grid", "files"].includes(value.artistView)
+      ? value.artistView : "",
     shelfPage: Number.isSafeInteger(value.shelfPage)
       ? Math.max(1, value.shelfPage)
       : 1,
