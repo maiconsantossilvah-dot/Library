@@ -7907,10 +7907,20 @@ function loadMangaImages() {
     image.onload = () => {
       if (!isCurrent() || !image.naturalWidth) return;
       const current = selectedMangaImage();
-      const anchor = mangaState.pendingAnchor || readingAnchor(mangaStage, current);
+      const vertical = mangaState.mode === "vertical";
+      const anchor = vertical
+        ? readingAnchor(mangaStage, image)
+        : mangaState.pendingAnchor || readingAnchor(mangaStage, current);
+      const top = vertical ? mangaStage.getBoundingClientRect().top : 0;
+      const before = vertical && image.closest("figure").getBoundingClientRect();
+      const inside = before && before.top < top && before.bottom > top &&
+        image.getBoundingClientRect().bottom > top;
+      const atEnd = vertical && mangaStage.scrollTop > 0 &&
+        mangaStage.scrollHeight - mangaStage.clientHeight - mangaStage.scrollTop <= 1;
       image.dataset.naturalWidth = image.naturalWidth;
       image.dataset.naturalHeight = image.naturalHeight;
-      if (current === image && mangaState.autoDecide) {
+      if (current === image && mangaState.autoDecide &&
+        (!vertical || (before.bottom > top && before.top < top + mangaStage.clientHeight))) {
         mangaState.autoDecide = false;
         const dimensions = mangaDimensions(pages[index], image);
         mangaState.preference = readingPreferences(pages[index], dimensions, mangaDefaults());
@@ -7924,8 +7934,20 @@ function loadMangaImages() {
       }
       sizeMangaImage(image, mangaDimensions(pages[index], image), viewportSpace(mangaStage));
       if (current === image) mangaState.pendingAnchor = null;
-      restoreReadingAnchor(mangaStage, current, anchor, mangaState.mode === "vertical" && mangaState.index > 0);
       status.hidden = true;
+      if (!vertical) restoreReadingAnchor(mangaStage, current, anchor);
+      else {
+        // A resize may move the viewport's content, but a neighbour's load
+        // must never scroll back to the previously selected page.
+        if (atEnd) mangaStage.scrollTop = mangaStage.scrollHeight;
+        else if (inside && anchor?.y > 0) {
+          const bounds = image.getBoundingClientRect();
+          mangaStage.scrollTop += bounds.top + bounds.height * anchor.y - top;
+        } else if (before.bottom <= top) {
+          mangaStage.scrollTop += image.closest("figure").getBoundingClientRect().height - before.height;
+        }
+        queueMangaScrollUpdate();
+      }
       updateMangaControls();
       updateMangaReadingProgress();
     };
