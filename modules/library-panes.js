@@ -140,6 +140,7 @@ export function installLibraryPanes(host, scrollArea, api) {
     pane.observer?.disconnect();
     pane.tab = null;
     pane.files = null;
+    pane.contentFileCount = null;
     pane.grid.replaceChildren();
     pane.folderGrid.replaceChildren();
     pane.artistIntro.replaceChildren();

@@ -120,7 +120,7 @@ try {
       put("vault_folders", id, { name, parentId, subfolderLayout, coverFileId });
     const names = ["Observatório ao anoitecer", "Ponte do norte", "Telhados ao amanhecer",
       "A última torre", "Luz antes da chuva", "Arquivo no pântano"];
-    for (const [folderId, count, start] of [["a1", 12, 0], ["a2", 5, 12], ["a3", 5, 22], ["deep", 3, 32], ["chapter", 3, 38]]) {
+    for (const [folderId, count, start] of [["a", 7, 42], ["a1", 12, 0], ["a2", 5, 12], ["a3", 5, 22], ["deep", 3, 32], ["chapter", 3, 38]]) {
       for (let i = 0; i < count; i++) {
         const n = start + i;
         const [width, height] = dimensions[n % dimensions.length];
@@ -136,6 +136,8 @@ try {
       url: "/fixture/9876.svg",
     });
     put("vault_files", "notes", { name: "Anotações.txt", folderId: "a1", fileType: "document" });
+    put("vault_files", "catalog-index", { name: "Índice.txt", folderId: "a", fileType: "document" });
+    put("vault_files", "catalog-removed", { name: "Excluída do catálogo.png", folderId: "a", fileType: "image", deletedAt: Date.now() });
     put("vault_files", "removed", { name: "Excluída.png", folderId: "a1", fileType: "image", deletedAt: Date.now() });
     for (let n = 0; n < collectionSize; n++) {
       const [width, height] = dimensions[n % dimensions.length];
@@ -167,7 +169,22 @@ try {
     Math.abs(element.clientWidth - element.querySelector("img").clientWidth) < 2));
   const artistWidth = await activePane().locator(".folder-children-grid").evaluate((e) => e.clientWidth);
   assert.ok(artistWidth > 1440 && artistWidth > conventionalWidth);
+  const ownImages = activePane().locator(".artist-gallery");
+  assert.equal(await ownImages.getAttribute("data-layout"), "justified");
+  assert.equal(await ownImages.locator("[data-artwork-id]").count(), 7);
+  assert.equal(await ownImages.locator('[data-artwork-id="p00"], [data-artwork-id="catalog-removed"]').count(), 0);
+  assert.match(await page.locator("#currentFolderMeta").textContent(), /8 arquivos/);
+  assert.equal(await activePane().getByRole("heading", { name: "Imagens nesta pasta · 7" }).isVisible(), true);
+  assert.equal(await page.locator("#artistLayoutSelect").isVisible(), true);
+  await ownImages.locator("img").first().evaluate(img => img.decode());
   await screenshot("catalogo-artistas");
+  await ownImages.getByRole("button", { name: "Observatório ao anoitecer.jpg", exact: true }).click();
+  await page.locator("#lightbox.active img").first().waitFor();
+  await page.keyboard.press("Escape");
+  await click("#artistToggleFiles");
+  assert.equal(await activePane().getByRole("button", { name: "Índice.txt", exact: true }).isVisible(), true);
+  await click("#artistToggleFiles");
+  await expectRole("artist-catalog");
   await folder("Davi Moreira").click();
   await expectRole("artist-gallery");
   await page.waitForFunction(() => {

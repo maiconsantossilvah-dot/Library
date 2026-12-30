@@ -322,7 +322,7 @@ html:is([data-discreet="hide"], [data-discreet="blur"]) .vault-reimagined .artis
 }
 
 
-.vault-reimagined .artist-catalog-active .sort-cluster {
+.vault-reimagined .artist-catalog-without-images .sort-cluster {
   display: none;
 }
 

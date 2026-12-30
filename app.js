@@ -2725,7 +2725,7 @@ const CONTENT_STRATEGIES = {
   favorites: () => files.filter((file) => file.favorite && isActiveFile(file)),
 };
 
-function updateLibraryWorkspaceHeader(directFiles) {
+function updateLibraryWorkspaceHeader(visibleFiles, directFiles) {
   const isRoot = navState.folderId === ROOT_ID;
   const folder = isRoot ? null : getFolder(navState.folderId);
   const children = getFolderChildren(navState.folderId);
@@ -2733,12 +2733,12 @@ function updateLibraryWorkspaceHeader(directFiles) {
   const artistContext = artistViewFor(libraryTabs.active);
   const artistFolder = artistContext?.template === "artists";
   const artistPresentation = artistFolder && !artistContext.files;
+  const catalogWithoutImages = artistPresentation && artistContext.role === "artist-catalog" && !visibleFiles;
   filesWorkspace.classList.toggle("artist-presentation", artistPresentation);
-  filesWorkspace.classList.toggle("artist-catalog-active",
-    artistPresentation && artistContext.role === "artist-catalog");
+  filesWorkspace.classList.toggle("artist-catalog-without-images", catalogWithoutImages);
   $("editCurrentFolderAppearance").hidden = isRoot || !folder;
   $("artistViewControls").hidden = !artistFolder;
-  $("artistLayoutControl").hidden = !artistPresentation || artistContext.role === "artist-catalog";
+  $("artistLayoutControl").hidden = !artistPresentation || catalogWithoutImages;
   $("artistToggleFiles").textContent = artistPresentation ? "Arquivos"
     : artistContext?.role === "artist-catalog" ? "Catálogo" : "Galeria";
   if (artistContext) $("artistLayoutSelect").value = artistContext.layout;
@@ -2771,8 +2771,8 @@ function updateLibraryWorkspaceHeader(directFiles) {
     const folderText = `${directFolders} subpasta${directFolders === 1 ? "" : "s"}`;
     currentFolderMeta.textContent = artistPresentation
       ? artistContext.role === "artist-catalog"
-        ? artistCatalogSummary(children)
-        : [directFiles ? String(directFiles) + (directFiles === 1 ? " obra" : " obras") : "",
+        ? [artistCatalogSummary(children), directFiles ? fileText : ""].filter(Boolean).join(" · ")
+        : [visibleFiles ? String(visibleFiles) + (visibleFiles === 1 ? " obra" : " obras") : "",
           directFolders ? String(directFolders) + (directFolders === 1 ? " coleção" : " coleções") : ""].filter(Boolean).join(" · ")
       : isRoot
       ? `${fileText} · ${activeAccountView === "all" ? "Todas as contas" : accountLabel(activeAccountView, false)}`
@@ -2923,7 +2923,7 @@ function renderGrid({ preservePanes = false, refreshTabId } = {}) {
   const contentFiles = pane?.files || getContentFiles(tab);
   if (!lightbox.classList.contains("active"))
     lightboxFiles = tab.viewMode === "folders" && !pane?.element.dataset.artistRole ? [] : contentFiles;
-  updateLibraryWorkspaceHeader(contentFiles.length);
+  updateLibraryWorkspaceHeader(contentFiles.length, pane?.contentFileCount ?? contentFiles.length);
   setActiveFilterChip(tab.contentScope);
   setViewButtonState(tab.viewMode);
   sortSelect.value = tab.sort;
@@ -2943,6 +2943,7 @@ function renderLibraryPane(pane, tab, scopeGrid) {
   const artist = artistView?.files ? null : artistView;
   const mangaShelf = context.role === "manga-shelf";
   const isFoldersView = !artist && tab.viewMode === "folders";
+  const isArtistCatalog = artist?.role === "artist-catalog";
   const showFolders = artist || isFoldersView || shouldShowFolderChildren(tab);
   if (artist) pane.element.dataset.artistRole = artist.role;
   else delete pane.element.dataset.artistRole;
@@ -2961,8 +2962,8 @@ function renderLibraryPane(pane, tab, scopeGrid) {
   fileGrid.className = artist ? "grid catalog-grid artist-gallery" : getGridClassName(tab);
   pane.dispose = null;
   const filesHere = getContentFiles(tab);
-  pane.files = artist?.role === "artist-catalog" ? []
-    : artist ? filesHere.filter((file) => file.fileType === "image") : filesHere;
+  pane.contentFileCount = filesHere.length;
+  pane.files = artist ? filesHere.filter((file) => file.fileType === "image") : filesHere;
   if (artist) {
     fileGrid.dataset.layout = artist.layout;
     fileGrid.dataset.aspect = artist.layout === "grid" ? "square" : "original";
@@ -2998,14 +2999,15 @@ function renderLibraryPane(pane, tab, scopeGrid) {
   }
   const remaining = isFoldersView && paginate ? 0 : items.length - tab.visibleLimit;
   const itemCount = isFoldersView ? folders.length : items.length;
-  pane.heading.hidden = itemCount === 0 || !!artist;
-  pane.heading.textContent = (isFoldersView ? "Pastas" : "Arquivos") + " · " + itemCount;
+  pane.heading.hidden = itemCount === 0 || (!!artist && !isArtistCatalog);
+  pane.heading.textContent = (isArtistCatalog ? "Imagens nesta pasta" : isFoldersView ? "Pastas" : "Arquivos") + " · " + itemCount;
   updateEmptyState(pane, tab, items.length + (isFoldersView ? 0 : folders.length));
   if (artist && !items.length && !folders.length) {
-    pane.emptyTitle.textContent = artist.role === "artist-catalog"
+    pane.emptyTitle.textContent = isArtistCatalog
       ? "Nenhum artista nesta pasta" : "Nenhuma imagem nesta galeria";
-    pane.emptySub.textContent = artist.role === "artist-catalog"
-      ? "Crie uma subpasta para abrir a galeria do artista."
+    pane.emptySub.textContent = isArtistCatalog
+      ? filesHere.length ? "Abra Arquivos para ver o conteúdo desta pasta."
+        : "Adicione imagens aqui ou crie uma subpasta para abrir a galeria de um artista."
       : "Adicione imagens ou abra Arquivos para ver outros formatos.";
   }
   pane.more.style.display = !pane.dispose && remaining > 0 ? "inline-flex" : "none";

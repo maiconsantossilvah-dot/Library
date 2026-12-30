@@ -49,7 +49,7 @@ Ao atualizar a dependência Lucide ou adicionar ícones em `modules/icons.js`, e
 ### Catálogo de artistas e galerias
 
 - Abra uma pasta e use **Aparência → Experiência da pasta → Artistas**. Essa pasta vira um catálogo. As filhas herdadas viram galerias e as demais subpastas, coleções. A herança segue a hierarquia, inclusive após renomear. **Estante de mangás** e **Pasta convencional** substituem o template herdado na respectiva subárvore.
-- A galeria abre com **Linhas justificadas**. Use o seletor para experimentar Masonry ou Grade uniforme. **Aparência** permite salvar o padrão da pasta, informar uma descrição opcional e usar a capa como banner. O banner respeita o modo discreto.
+- As imagens salvas diretamente no catálogo aparecem abaixo dos cartões de artistas. **Arquivos** dá acesso a todos os formatos da pasta. As galerias e as imagens do catálogo abrem em **Linhas justificadas**, com Masonry e Grade uniforme no seletor. **Aparência** permite salvar o padrão da pasta, informar uma descrição opcional e usar a capa como banner. O banner respeita o modo discreto.
 - O menu de uma obra fica no cartão e no clique direito. Clique na imagem ou pressione Enter para o visualizador. **Arquivos** abre a vista convencional, que inclui documentos e vídeos. A escolha temporária de layout fica na aba.
 - Para validar no Chrome desktop, use `npm run test:artists`. O teste abre a aplicação em 1920 × 1080 com dados fictícios e mede a galeria extensa e os painéis divididos. Use `npm run test:artists -- --dist` depois do build para testar a distribuição.
 
