@@ -8,6 +8,9 @@
   pointer-events: none;
   overflow: hidden;
 }
+.manga-image > img:not([src]) + .mt-layer {
+  visibility: hidden;
+}
 .mt-layer .mt-region {
   position: absolute;
   pointer-events: auto;

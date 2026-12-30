@@ -4821,6 +4821,69 @@ button.tag-chip:hover {
   height: 100vh;
 }
 
+.vault-reimagined .lightbox .lightbox-inner.reading-image {
+  align-items: safe center;
+  justify-content: safe center;
+  overflow-anchor: none;
+}
+.vault-reimagined .lightbox .lightbox-inner.reading-image > img {
+  flex: none;
+  max-width: none;
+  max-height: none;
+  transform: none;
+}
+.image-reading-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #dce7df;
+  font-size: 12px;
+}
+.image-reading-controls select,
+.image-reading-fields :is(input, select, button) {
+  min-height: 32px;
+  border: 1px solid var(--border2);
+  border-radius: 8px;
+  padding: 4px 7px;
+  background: var(--bg2);
+  color: var(--text);
+}
+.image-reading-options {
+  color: inherit;
+  font-size: 12px;
+}
+.image-reading-options summary {
+  cursor: pointer;
+}
+.image-reading-fields {
+  display: grid;
+  gap: 6px;
+  padding-block: 6px;
+}
+.image-reading-fields label {
+  display: grid;
+  gap: 3px;
+}
+#mangaReadingOptions {
+  align-self: center;
+  color: #dce7df;
+}
+#mangaReadingProgress {
+  color: #dce7df;
+  font: 500 11px var(--font-mono);
+}
+
+@media (max-width: 760px) {
+  .vault-reimagined .lightbox-topbar:has(#lbReadingControls:not([hidden])) {
+    flex-wrap: wrap;
+    gap: 5px 10px;
+  }
+  #lbReadingControls {
+    order: 3;
+    flex-basis: 100%;
+  }
+}
+
 @media (max-width: 760px) {
   .vault-reimagined .organize-panel-head {
     align-items: flex-start;

@@ -4981,6 +4981,7 @@ html[data-concealed="true"] body > :not(#privacyScreen) {
   min-width: 0;
   overflow: auto;
   background: #05070a;
+  overflow-anchor: none;
 }
 .manga-stage.horizontal {
   display: block;
@@ -4989,7 +4990,6 @@ html[data-concealed="true"] body > :not(#privacyScreen) {
 .manga-stage.vertical {
   display: block;
   padding: 18px 14px 48px;
-  scroll-behavior: smooth;
 }
 .manga-reader:fullscreen .manga-toolbar {
   min-height: 0;

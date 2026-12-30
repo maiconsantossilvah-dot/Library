@@ -1484,6 +1484,17 @@
             <span id="lightboxPosition"></span>
           </div>
         </div>
+        <div id="lbReadingControls" class="image-reading-controls" hidden>
+          <select id="lbImageFit" aria-label="Modo de visualização da imagem">
+            <option value="auto">Automático</option>
+            <option value="screen">Ajustar à tela</option>
+            <option value="width">Ajustar à largura</option>
+            <option value="height">Ajustar à altura</option>
+            <option value="original">Tamanho original</option>
+            <option value="continuous">Leitura vertical</option>
+          </select>
+          <output id="lbReadingProgress" aria-label="Progresso na imagem" hidden></output>
+        </div>
         <div class="lightbox-toolbar" aria-label="Controles do visualizador">
           <button
             class="lightbox-toolbar-btn viewer-hide"
@@ -1526,7 +1537,7 @@
           <span data-icon="ChevronLeft"></span>
         </button>
         <div class="lightbox-stage">
-          <div class="lightbox-inner" id="lightboxInner"></div>
+          <div class="lightbox-inner" id="lightboxInner" tabindex="0" role="region" aria-label="Área de visualização"></div>
         </div>
         <button
           class="lightbox-side-nav"
@@ -2303,6 +2314,7 @@
           <span class="manga-kicker">Leitor de mangá</span>
           <strong id="mangaTitle">Pasta</strong>
           <span id="mangaCounter">0 / 0</span>
+          <output id="mangaReadingProgress" aria-label="Progresso de leitura" hidden></output>
         </div>
         <div class="manga-actions">
           <button
@@ -2323,10 +2335,14 @@
             id="mangaFit"
             aria-label="Tamanho da pagina"
           >
-            <option value="width">Ajustar a largura</option>
-            <option value="page">Pagina inteira</option>
+            <option value="auto">Automático</option>
+            <option value="width">Ajustar à largura</option>
+            <option value="screen">Página inteira</option>
+            <option value="height">Ajustar à altura</option>
             <option value="original">Tamanho original</option>
+            <option value="continuous">Leitura vertical contínua</option>
           </select>
+          <div id="mangaReadingOptions"></div>
           <output id="mangaZoomLabel" aria-live="polite">100%</output>
           <button
             class="manga-btn"
@@ -2391,7 +2407,7 @@
       >
         <span data-icon="ChevronLeft"></span>
       </button>
-      <div class="manga-stage horizontal" id="mangaStage"></div>
+      <div class="manga-stage horizontal" id="mangaStage" tabindex="0" role="region" aria-label="Área de leitura" data-initial-focus></div>
       <aside id="translatorPanel" class="mt-panel" aria-label="Tradução de mangá" hidden>
         <header>
           <h2>Tradução local</h2>

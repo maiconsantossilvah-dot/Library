@@ -503,19 +503,20 @@ test("biblioteca completa: inicializar offline, navegar e pesquisar sem exceçõ
   assert.ok(document.getElementById("lbFitBtn"));
   assert.ok(document.getElementById("lbOriginalBtn"));
   assert.ok(document.getElementById("lbFullscreenBtn"));
+  const openingWidth = parseFloat(document.querySelector("#lightboxInner img").style.width);
   document.body.dispatchEvent(
     new w.KeyboardEvent("keydown", { key: "+", bubbles: true }),
   );
   assert.equal(
-    document.querySelector("#lightboxInner img").style.transform,
-    "scale(1.25)",
+    parseFloat(document.querySelector("#lightboxInner img").style.width),
+    openingWidth * 1.25,
   );
   document.body.dispatchEvent(
     new w.KeyboardEvent("keydown", { key: "a", bubbles: true }),
   );
   assert.equal(
-    document.querySelector("#lightboxInner img").style.transform,
-    "scale(1)",
+    document.getElementById("lbImageFit").value,
+    "screen",
   );
   document.body.dispatchEvent(
     new w.KeyboardEvent("keydown", { key: "o", bubbles: true }),

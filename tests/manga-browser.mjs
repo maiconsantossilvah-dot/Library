@@ -79,14 +79,20 @@ await page.exposeFunction("reportMangaProvider", (provider) => {
   providers.add(provider);
 });
 await page.addInitScript(() => {
-  document.addEventListener("DOMContentLoaded", () => {
-    const status = document.querySelector("#mtStatus");
-    if (!status) return;
-    new MutationObserver(() => {
-      const label = status.textContent.match(/Carregando tradução · (WebGPU|WebAssembly)/);
-      if (label) void window.reportMangaProvider(label[1]);
-    }).observe(status, { childList: true });
-  }, { once: true });
+  document.addEventListener(
+    "DOMContentLoaded",
+    () => {
+      const status = document.querySelector("#mtStatus");
+      if (!status) return;
+      new MutationObserver(() => {
+        const label = status.textContent.match(
+          /Carregando tradução · (WebGPU|WebAssembly)/,
+        );
+        if (label) void window.reportMangaProvider(label[1]);
+      }).observe(status, { childList: true });
+    },
+    { once: true },
+  );
 });
 page.on("pageerror", (e) => {
   errors.push(e.message);
@@ -335,6 +341,28 @@ try {
     add("vault_folders", "test", { name: "Capítulo 1" });
     add("vault_folders", "second", { name: "Capítulo 2" });
     add("vault_folders", "mixed", { name: "Idiomas juntos" });
+    add("vault_folders", "long-strip", { name: "Tira vertical OCR" });
+    const strip = document.createElement("canvas");
+    strip.width = 600;
+    strip.height = 6000;
+    const drawing = strip.getContext("2d");
+    drawing.fillStyle = "#e2e0dc";
+    drawing.fillRect(0, 0, 600, 6000);
+    drawing.fillStyle = "#fff";
+    for (const y of [420, 5160]) drawing.fillRect(45, y, 510, 180);
+    drawing.fillStyle = "#171622";
+    drawing.textAlign = "center";
+    drawing.font = "bold 38px Arial";
+    drawing.fillText("Hello, my friend!", 300, 530);
+    drawing.fillText("Thank you very much!", 300, 5260);
+    add("vault_files", "long-strip-page", {
+      name: "Tira.png",
+      fileType: "image",
+      folderId: "long-strip",
+      width: strip.width,
+      height: strip.height,
+      url: strip.toDataURL(),
+    });
     add("vault_files", "mixed-page", {
       name: "Misto.png",
       fileType: "image",
@@ -421,7 +449,8 @@ try {
     await click("mangaFullscreen");
     await page.waitForFunction(() => !document.fullscreenElement);
     const smallBox = await page.addStyleTag({
-      content: "#mangaStage .mt-cover:first-child { max-height: 8px !important; }",
+      content:
+        "#mangaStage .mt-cover:first-child { max-height: 8px !important; }",
     });
     await click("mangaTranslationView");
     await click("mangaTranslationView");
@@ -580,13 +609,70 @@ try {
     await translate();
     const originals = await page
       .locator("#mtDialogues article > p[lang]:not(.mt-value)")
-      .evaluateAll((elements) => elements.map((el) => [el.lang, el.textContent]));
+      .evaluateAll((elements) =>
+        elements.map((el) => [el.lang, el.textContent]),
+      );
     const languages = originals.map(([language]) => language);
     assert.ok(
       languages.includes("ja") && languages.includes("en"),
       JSON.stringify(originals),
     );
     console.log("Detecção automática em página com japonês e inglês OK.");
+    if (process.argv.includes("--strip")) {
+      await click("mangaClose");
+      await page
+        .locator("#sidebar .folder-name[title='Tira vertical OCR']")
+        .evaluate((button) => button.click());
+      await page
+        .locator('.file-card:has([title="Tira.png"]) .action-menu-btn')
+        .click();
+      await page.locator(".manga-btn-card:visible").click();
+      await select("mangaFit", "auto");
+      await click("mangaTranslate");
+      await select("mtSource", "en");
+      await select("mtMode", "overlay");
+      await page.locator("#mangaStage.vertical img").waitFor();
+      await translate();
+      const collect = () =>
+        page.evaluate(() => {
+          const img = document
+            .querySelector("#mangaStage img")
+            .getBoundingClientRect();
+          return [...document.querySelectorAll("#mangaStage .mt-region")].map(
+            (region) => {
+              const rect = region.getBoundingClientRect();
+              return {
+                text: region.textContent,
+                y: (rect.top - img.top) / img.height,
+              };
+            },
+          );
+        });
+      const regions = await collect();
+      assert.equal(regions.length, 2, JSON.stringify(regions));
+      assert.match(regions[0].text, /amigo/i);
+      assert.match(regions[1].text, /obrigad/i);
+      assert.ok(regions[0].y < 0.15 && regions[1].y > 0.8);
+      await page.locator("#mangaStage").evaluate((stage) => {
+        stage.scrollTop = stage.scrollHeight * 0.5;
+      });
+      await click("mangaZoomIn");
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForFunction(
+        () => document.querySelector("#mangaStage img").clientWidth < 540,
+      );
+      const after = await collect();
+      assert.equal(after.length, regions.length);
+      assert.ok(
+        after.every(
+          (region, index) => Math.abs(region.y - regions[index].y) < 0.002,
+        ),
+      );
+      await click("mangaClose");
+      console.log(
+        "Tira de 600 × 6.000: OCR e tradução em ordem e alinhados após zoom e rolagem.",
+      );
+    }
   }
   if (process.env.MANGA_METRICS)
     await fs.writeFile(
@@ -609,7 +695,9 @@ try {
 } catch (e) {
   console.error(await status().catch(() => ""));
   if (process.env.MANGA_SCREENSHOT)
-    await page.screenshot({ path: process.env.MANGA_SCREENSHOT + ".failure.png" }).catch(() => {});
+    await page
+      .screenshot({ path: process.env.MANGA_SCREENSHOT + ".failure.png" })
+      .catch(() => {});
   throw e;
 } finally {
   await browser.close();

@@ -70,6 +70,11 @@ import { hashBrowserFile } from "./modules/file-hash.js";
 import { comparePageFiles } from "./modules/page-order.js";
 import { createMangaPreloader } from "./modules/manga-preloader.js";
 import { createMangaTranslator } from "./modules/manga-translator/index.js";
+import {
+  bindReadingOptions, classifyImage, forgetImageReading, imagePosition, lastImageRead,
+  imageReadingWidth, readingAnchor, readingOptions, readingPreferenceResolver, readingPreferences,
+  rememberImagePosition, restoreReadingAnchor, scrollProgress, viewportSpace,
+} from "./modules/image-reader.js";
 import { clearPages as clearMangaTranslations } from "./modules/manga-translator/translation-cache.js";
 import { buildFolderCoverIndex } from "./modules/folder-covers.js";
 import {
@@ -270,17 +275,21 @@ let lightboxInfoVisible =
   localStorage.getItem("vault_viewer_details") !== "hidden";
 let lightboxFitMode = "fit";
 let lightboxPrefetchTimer = null;
+let lightboxReading = null;
 let mangaState = {
   pages: [],
   index: 0,
   mode: localStorage.getItem("vault_manga_mode") || "horizontal",
   rtl: localStorage.getItem("vault_manga_direction") === "rtl",
   zoom: Number(localStorage.getItem("vault_manga_zoom") || "1"),
-  fit: localStorage.getItem("vault_manga_fit") || "width",
+  fit: "auto",
 };
 let disposeMangaImages = () => {};
 let mangaPreloader = null;
 let mangaTranslator = null;
+let nearbyMangaImages = new Set();
+let mangaScrollFrame = 0;
+let mangaPositionTimer;
 
 // ??? DOM refs ?????????????????????????????????????????????
 const $ = (id) => document.getElementById(id);
@@ -3937,11 +3946,13 @@ document.addEventListener(
   true,
 );
 
-async function fetchStoredBlob(file) {
+async function fetchStoredBlob(file, signal) {
   if (isGoogleDriveRecord(file)) {
     const blob = await driveManager.getBlob(
       recordAccountSlot(file),
       file.driveFileId,
+      true,
+      { signal },
     );
     if (file.fileType === "image" && blob.size === 0)
       throw new Error(
@@ -3950,7 +3961,7 @@ async function fetchStoredBlob(file) {
     return blob;
   }
   if (!file.url) throw new Error("Arquivo sem endereco de origem");
-  const response = await fetch(file.url);
+  const response = await fetch(file.url, { signal });
   if (!response.ok)
     throw new Error(`Nao foi possivel carregar o arquivo (${response.status})`);
   return response.blob();
@@ -6680,11 +6691,13 @@ function openLightbox(file) {
   lightboxType.textContent = lightboxFileTypeLabel(file);
   lightboxPosition.textContent = `${lightboxIndex + 1} de ${lightboxFiles.length}`;
   lightboxInner.innerHTML = "";
+  lightboxInner.toggleAttribute("data-initial-focus", file.fileType === "image");
   if (file.fileType === "image") {
     const img = document.createElement("img");
     img.alt = file.name;
     img.loading = "eager";
     img.decoding = "async";
+    const reading = openLightboxImage(file, img);
     if (isGoogleDriveRecord(file)) {
       img.onerror = () => {
         if (generation === lightboxGeneration && img.src.startsWith("blob:"))
@@ -6693,26 +6706,32 @@ function openLightbox(file) {
             "O arquivo foi baixado, mas o navegador não conseguiu abrir este formato de imagem.",
           );
       };
-      img.src = mediaThumbUrl(file, 1600, 1200) || "";
-      storedObjectUrl(file)
-        .then((url) => {
-          if (generation === lightboxGeneration) img.src = url;
+      fetchStoredBlob(file, reading.controller.signal)
+        .then((blob) => {
+          if (generation !== lightboxGeneration) return;
+          reading.url = URL.createObjectURL(blob);
+          img.src = reading.url;
         })
         .catch((error) => {
           if (generation === lightboxGeneration)
             showMissingLightbox(file, error.message);
         });
     } else {
-      const previewUrl = cloudPreview(file.cloudPublicId, "image") || file.url;
-      img.src = previewUrl;
+      const original = file.cloudPublicId && cloudName
+        ? `https://res.cloudinary.com/${cloudName}/image/upload/${file.cloudPublicId}`
+        : file.url;
+      let fallback = original === file.url ? "" : file.url;
       img.onerror = () => {
         if (generation !== lightboxGeneration) return;
-        if (img.src !== file.url && file.url) {
-          img.src = file.url;
+        if (fallback) {
+          const url = fallback;
+          fallback = "";
+          img.src = url;
           return;
         }
         showMissingLightbox(file);
       };
+      if (original) img.src = original;
     }
     lightboxInner.appendChild(img);
   } else if (file.fileType === "video") {
@@ -6856,6 +6875,7 @@ function openLightbox(file) {
         <button class="lb-action-btn" id="lbFullscreenBtn" type="button" title="Tela cheia (Enter)">${icon("PanelLeftClose")}<span>Tela cheia</span></button>
         <button class="lb-action-btn lb-link lb-download-btn" id="lbDownloadBtn" type="button">${icon("Download")}<span>Baixar arquivo</span></button>
       </div>
+      ${file.fileType === "image" ? readingOptions() : ""}
     </section>
     ${file.fileType === "video" ? '<section class="lb-panel-section"><div class="lb-section-heading"><div><span class="lb-eyebrow">Vídeo</span><h2>Cenas salvas</h2></div></div><div class="video-scenes" id="videoScenes" aria-label="Cenas salvas"></div></section>' : ""}`;
 
@@ -6889,6 +6909,15 @@ function openLightbox(file) {
       closeLightbox();
       openMangaReader(file);
     };
+    lightboxReading.refreshOptions = bindReadingOptions(
+      lightboxInfo.querySelector(".image-reading-options"),
+      () => lightboxReading || {},
+      (preference) => {
+        lightboxReading.preference = preference;
+        layoutLightboxImage();
+      },
+      () => ({ fit: "auto" }),
+    );
   }
   if (file.fileType === "video") {
     $("lbSpeedBtn").onclick = () => cycleVideoSpeed();
@@ -6917,12 +6946,77 @@ function openLightbox(file) {
   renderLightboxFilmstrip(file);
   setLightboxInfoVisible(lightboxInfoVisible, false);
   lightbox.classList.add("active");
-  setLightboxFitMode("fit");
   lightboxInner.scrollTop = 0;
   lightboxInner.scrollLeft = 0;
   lightboxInfo.scrollTop = 0;
+  if (lightboxReading) layoutLightboxImage(imagePosition(file));
+  else setLightboxFitMode("fit");
   scheduleLightboxPrefetch();
 }
+
+function openLightboxImage(file, image) {
+  const dimensions = { width: Number(file.width) || 800, height: Number(file.height) || 1200 };
+  const reading = {
+    file, image, dimensions, controller: new AbortController(),
+    preference: readingPreferences(file, dimensions, { fit: "auto" }),
+    loaded: false,
+  };
+  lightboxReading = reading;
+  lightboxZoom = 1;
+  lightboxInner.classList.add("reading-image");
+  $("lbReadingControls").hidden = false;
+  image.onload = () => {
+    if (reading !== lightboxReading) return;
+    const anchor = reading.loaded ? readingAnchor(lightboxInner, image) : imagePosition(file);
+    reading.dimensions = { width: image.naturalWidth, height: image.naturalHeight };
+    if (!reading.changed)
+      reading.preference = readingPreferences(file, reading.dimensions, { fit: "auto" });
+    reading.loaded = true;
+    layoutLightboxImage(anchor);
+    reading.refreshOptions?.();
+  };
+  if (globalThis.ResizeObserver) {
+    reading.observer = new ResizeObserver(() => {
+      if (reading === lightboxReading) layoutLightboxImage();
+    });
+    reading.observer.observe(lightboxInner);
+  }
+  return reading;
+}
+
+function layoutLightboxImage(anchor = readingAnchor(lightboxInner, lightboxReading?.image)) {
+  if (!lightboxReading) return;
+  const { image, dimensions, preference } = lightboxReading;
+  const width = imageReadingWidth({
+    ...dimensions, ...viewportSpace(lightboxInner), limit: preference.width,
+    threshold: preference.threshold, fit: preference.fit,
+  });
+  image.style.width = `${width * lightboxZoom}px`;
+  image.style.height = "auto";
+  image.style.aspectRatio = `${dimensions.width} / ${dimensions.height}`;
+  restoreReadingAnchor(lightboxInner, image, anchor);
+  $("lbImageFit").value = preference.fit;
+  lightboxFitMode = preference.fit === "screen" ? "fit" : preference.fit;
+  lightboxInner.classList.toggle("original-size", preference.fit === "original");
+  updateLightboxReadingProgress();
+  syncLightboxViewControls();
+}
+
+function updateLightboxReadingProgress() {
+  const progress = $("lbReadingProgress");
+  progress.hidden = !lightboxReading || lightboxInner.scrollHeight <= lightboxInner.clientHeight + 1;
+  if (!progress.hidden) progress.value = `${Math.round(scrollProgress(lightboxInner) * 100)}%`;
+}
+
+function saveLightboxReadingPosition() {
+  if (!lightboxReading?.loaded || lightboxInner.scrollHeight <= lightboxInner.clientHeight + 1) return;
+  const { file, image } = lightboxReading;
+  rememberImagePosition(file, readingAnchor(lightboxInner, image));
+}
+
+$("lbImageFit").onchange = (event) => setLightboxFitMode(event.target.value);
+lightboxInner.addEventListener("scroll", updateLightboxReadingProgress, { passive: true });
+window.addEventListener("pagehide", saveLightboxReadingPosition);
 
 function syncLightboxViewControls() {
   const fitButton = $("lbFitBtn");
@@ -6948,6 +7042,15 @@ function syncLightboxViewControls() {
 }
 
 function setLightboxFitMode(mode) {
+  if (lightboxReading) {
+    const anchor = readingAnchor(lightboxInner, lightboxReading.image);
+    lightboxReading.changed = true;
+    lightboxReading.preference.fit = mode === "fit" ? "screen" : mode;
+    lightboxZoom = 1;
+    layoutLightboxImage(anchor);
+    lightboxReading.refreshOptions?.();
+    return;
+  }
   lightboxFitMode = mode === "original" ? "original" : "fit";
   lightboxInner.classList.toggle(
     "original-size",
@@ -6972,6 +7075,12 @@ function setLightboxFitMode(mode) {
 }
 
 function setLightboxZoom(value, options = {}) {
+  if (lightboxReading) {
+    const anchor = readingAnchor(lightboxInner, lightboxReading.image);
+    lightboxZoom = Math.max(0.1, Math.min(4, value));
+    layoutLightboxImage(anchor);
+    return;
+  }
   if (!options.keepMode) {
     lightboxFitMode = "custom";
     lightboxInner.classList.remove("original-size");
@@ -7127,6 +7236,9 @@ function handleLightboxShortcut(event) {
     return run(() => setFileRating(file.id, Number(event.key)));
   if (key === "a") return run(() => setLightboxFitMode("fit"));
   if (key === "o") return run(() => setLightboxFitMode("original"));
+  if (lightboxReading && !event.target.closest("#lightboxInfo") &&
+      ["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End"].includes(event.key))
+    return run(() => scrollReading(lightboxInner, event.key));
   if (event.key === "Enter") return run(toggleLightboxFullscreen);
   if (event.key === " ") return run(() => navigateLightbox(1));
   return false;
@@ -7197,6 +7309,16 @@ document.onkeydown = (e) => {
       closeMangaReader();
       return;
     }
+    if (!primaryModifier && !e.altKey && ["+", "=", "-"].includes(e.key)) {
+      e.preventDefault();
+      setMangaZoom(mangaState.zoom + (e.key === "-" ? -0.1 : 0.1));
+      return;
+    }
+    if (!e.target.closest("#translatorPanel") && ["PageDown", "PageUp", "Home", "End"].includes(e.key)) {
+      e.preventDefault();
+      scrollReading(mangaStage, e.key);
+      return;
+    }
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
       e.preventDefault();
       const rtl = mangaState.mode === "horizontal" && mangaState.rtl;
@@ -7250,10 +7372,19 @@ function closeLightbox() {
   }
   lightboxGeneration++;
   clearTimeout(lightboxPrefetchTimer);
+  if (lightboxReading) {
+    const { controller, observer, url } = lightboxReading;
+    saveLightboxReadingPosition();
+    controller.abort();
+    observer?.disconnect();
+    if (url) URL.revokeObjectURL(url);
+    lightboxReading = null;
+    $("lbReadingControls").hidden = true;
+  }
   if (document.fullscreenElement === lightbox)
     document.exitFullscreen?.().catch(() => {});
   lightbox.classList.remove("active");
-  lightboxInner.classList.remove("zoomed", "original-size");
+  lightboxInner.classList.remove("zoomed", "original-size", "reading-image");
   lightboxInner.querySelectorAll("video, audio").forEach((media) => {
     media.pause();
     media.removeAttribute("src");
@@ -7310,8 +7441,16 @@ function openMangaReader(startFile = null) {
         0,
         pages.findIndex((page) => page.id === startFile.id),
       )
-    : 0;
+    : lastImageRead(pages);
+  if (mangaState.index < 0 && !startFile)
+    mangaState.index = pages.findIndex((file) => file.mangaProgress);
   if (mangaState.index < 0) mangaState.index = 0;
+  const page = pages[mangaState.index];
+  mangaState.resolvePreference = readingPreferenceResolver(mangaDefaults());
+  mangaState.preference = mangaState.resolvePreference(page, mangaDimensions(page));
+  mangaState.fit = mangaState.preference.fit;
+  mangaState.mode = mangaLayout(mangaDimensions(page));
+  mangaState.autoDecide = true;
   mangaPreloader = createMangaPreloader(
     pages,
     preloadMangaPage,
@@ -7336,7 +7475,8 @@ function openMangaReader(startFile = null) {
     },
     resize: resizeMangaImages,
   });
-  renderMangaReader();
+  mangaReadingOptions.open = false;
+  renderMangaReader(imagePosition(page));
 }
 
 function getMangaPages(folderId) {
@@ -7355,7 +7495,34 @@ function getMangaPages(folderId) {
     .sort(comparePageFiles);
 }
 
-function renderMangaReader() {
+function mangaDimensions(page, image) {
+  return {
+    width: Number(image?.dataset.naturalWidth || page.width || page.mediaWidth) || 800,
+    height: Number(image?.dataset.naturalHeight || page.height || page.mediaHeight) || 1200,
+  };
+}
+
+function mangaDefaults() {
+  const previous = localStorage.getItem("vault_manga_fit");
+  return {
+    fit: previous === "page" ? "screen" : previous || "auto",
+    layout: localStorage.getItem("vault_manga_mode") || "auto",
+  };
+}
+
+function mangaLayout({ width, height }) {
+  const { layout, threshold } = mangaState.preference;
+  if (mangaState.fit === "continuous") return "vertical";
+  if (layout !== "auto") return layout;
+  return mangaState.fit === "auto" && classifyImage(width, height, threshold) === "strip"
+    ? "vertical" : "horizontal";
+}
+
+function selectedMangaImage() {
+  return mangaStage.querySelector(`img[data-page-index="${mangaState.index}"]`);
+}
+
+function renderMangaReader(anchor = null) {
   disposeMangaImages();
   mangaStage.className = `manga-stage ${mangaState.mode}`;
   mangaReader.style.setProperty("--manga-zoom", String(mangaState.zoom));
@@ -7379,12 +7546,6 @@ function renderMangaReader() {
       .join("");
     mangaPrev.disabled = true;
     mangaNext.disabled = true;
-    requestAnimationFrame(() => {
-      const current = mangaStage.querySelector(
-        `[data-index="${mangaState.index}"]`,
-      );
-      current?.scrollIntoView({ block: "start" });
-    });
   } else {
     const page = mangaState.pages[mangaState.index];
     mangaStage.innerHTML = `
@@ -7397,35 +7558,33 @@ function renderMangaReader() {
     mangaNext.disabled = mangaState.index >= mangaState.pages.length - 1;
   }
 
-  loadMangaImages();
   mangaStage.scrollTop = 0;
   mangaStage.scrollLeft = 0;
+  loadMangaImages();
+  const image = selectedMangaImage();
+  const startOnPage = mangaState.mode === "vertical" && mangaState.index > 0;
+  if (anchor || startOnPage)
+    restoreReadingAnchor(mangaStage, image, anchor || { y: 0 }, startOnPage);
+  mangaState.pendingAnchor = anchor;
   updateMangaCounter();
+  updateMangaReadingProgress();
   mangaTranslator?.navigate(mangaState.index, true);
 }
 
-function sizeMangaImage(image, width, height) {
-  const style = getComputedStyle(mangaStage);
-  const available =
-    mangaStage.clientWidth -
-    parseFloat(style.paddingLeft) -
-    parseFloat(style.paddingRight);
-  const availableHeight =
-    mangaStage.clientHeight -
-    parseFloat(style.paddingTop) -
-    parseFloat(style.paddingBottom) -
-    34;
-  const fit = mangaState.fit || "width";
-  const fitWidth = document.fullscreenElement === mangaReader
-    ? Math.max(1, available)
-    : Math.min(width, Math.max(1, available));
-  const base = fit === "original" ? width
-    : fit === "page" ? Math.min(fitWidth, Math.max(1, availableHeight) * width / height)
-    : fitWidth;
+function sizeMangaImage(image, { width, height }, space) {
+  const file = mangaState.pages[Number(image.dataset.pageIndex)];
+  const preference = mangaState.mode === "vertical"
+    ? mangaState.resolvePreference(file, { width, height })
+    : mangaState.preference;
+  const base = imageReadingWidth({
+    width, height, ...space, spaceY: space.spaceY - 32, manga: true,
+    fit: mangaState.fit, limit: preference.width,
+    threshold: preference.threshold,
+    fullscreen: document.fullscreenElement === mangaReader,
+  });
   image.style.setProperty("--manga-page-width", `${base}px`);
   image.style.aspectRatio = `${width} / ${height}`;
   image.dataset.baseScale = String(base / width);
-  updateMangaControls();
 }
 
 function updateMangaControls() {
@@ -7446,22 +7605,33 @@ function updateMangaControls() {
 }
 
 $("mangaFit").onchange = (event) => {
+  mangaState.autoDecide = false;
+  const image = selectedMangaImage();
+  const anchor = readingAnchor(mangaStage, image);
   mangaState.fit = event.target.value;
+  mangaState.preference.fit = mangaState.fit;
+  if (mangaState.fit === "auto" || mangaState.fit === "continuous") {
+    mangaState.preference.layout = "auto";
+    localStorage.setItem("vault_manga_mode", "auto");
+  }
   mangaState.zoom = 1;
   localStorage.setItem("vault_manga_fit", mangaState.fit);
-  setMangaZoom(1);
-  resizeMangaImages();
-  mangaStage.scrollLeft = 0;
+  mangaReader.style.setProperty("--manga-zoom", "1");
+  const mode = mangaLayout(mangaDimensions(mangaState.pages[mangaState.index], image));
+  if (mode !== mangaState.mode) {
+    mangaState.mode = mode;
+    renderMangaReader(anchor);
+  } else resizeMangaImages(anchor);
 };
 $("mangaZoomReset").onclick = () => setMangaZoom(1);
 
-async function preloadMangaPage(page) {
+async function preloadMangaPage(page, signal) {
   let blob;
   let url = "";
   let release = () => {};
   try {
     if (isGoogleDriveRecord(page)) {
-      blob = await fetchStoredBlob(page);
+      blob = await fetchStoredBlob(page, signal);
       url = URL.createObjectURL(blob);
       release = () => URL.revokeObjectURL(url);
     } else {
@@ -7474,9 +7644,21 @@ async function preloadMangaPage(page) {
     if (!url) throw new Error("Imagem sem endereco de origem");
     const preview = new Image();
     await new Promise((resolve, reject) => {
-      preview.onload = resolve;
-      preview.onerror = () =>
-        reject(new Error("Nao foi possivel carregar a imagem"));
+      const finish = (error) => {
+        signal?.removeEventListener("abort", abort);
+        preview.onload = preview.onerror = null;
+        if (error) reject(error);
+        else resolve();
+      };
+      const abort = () => {
+        finish(signal.reason);
+        preview.removeAttribute("src");
+      };
+      signal?.throwIfAborted();
+      signal?.addEventListener("abort", abort, { once: true });
+      preview.decoding = "async";
+      preview.onload = () => finish();
+      preview.onerror = () => finish(new Error("Não foi possível carregar a imagem"));
       preview.src = url;
     });
     return {
@@ -7493,28 +7675,58 @@ async function preloadMangaPage(page) {
 }
 
 function loadMangaImages() {
-  let disposed = false;
   const pages = mangaState.pages;
   const preloader = mangaPreloader;
+  const displayed = new Map();
+  nearbyMangaImages = new Set();
+  const unload = (image) => {
+    const attempt = displayed.get(image);
+    displayed.delete(image);
+    image.onload = image.onerror = null;
+    image.removeAttribute("src");
+    if (attempt?.objectUrl) URL.revokeObjectURL(attempt.objectUrl);
+  };
   const load = async (image) => {
-    if (disposed || image.dataset.loading) return;
-    image.dataset.loading = "true";
+    if (displayed.has(image)) return;
+    const attempt = { objectUrl: "" };
+    displayed.set(image, attempt);
+    const isCurrent = () => displayed.get(image) === attempt;
     const index = Number(image.dataset.pageIndex);
     const status = image.closest("figure").querySelector(".manga-page-status");
     status.textContent = "Carregando...";
     image.onload = () => {
-      if (disposed) return;
-      sizeMangaImage(image, image.naturalWidth, image.naturalHeight);
+      if (!isCurrent() || !image.naturalWidth) return;
+      const current = selectedMangaImage();
+      const anchor = mangaState.pendingAnchor || readingAnchor(mangaStage, current);
+      image.dataset.naturalWidth = image.naturalWidth;
+      image.dataset.naturalHeight = image.naturalHeight;
+      if (current === image && mangaState.autoDecide) {
+        mangaState.autoDecide = false;
+        const dimensions = mangaDimensions(pages[index], image);
+        mangaState.preference = readingPreferences(pages[index], dimensions, mangaDefaults());
+        mangaState.fit = mangaState.preference.fit;
+        const mode = mangaLayout(dimensions);
+        if (mode !== mangaState.mode) {
+          mangaState.mode = mode;
+          renderMangaReader(anchor);
+          return;
+        }
+      }
+      sizeMangaImage(image, mangaDimensions(pages[index], image), viewportSpace(mangaStage));
+      if (current === image) mangaState.pendingAnchor = null;
+      restoreReadingAnchor(mangaStage, current, anchor, mangaState.mode === "vertical" && mangaState.index > 0);
       status.hidden = true;
+      updateMangaControls();
+      updateMangaReadingProgress();
     };
     const fail = () => {
-      if (disposed) return;
+      if (!isCurrent()) return;
       status.replaceChildren();
       const retry = document.createElement("button");
       retry.className = "manga-btn";
       retry.textContent = "Tentar novamente";
       retry.onclick = () => {
-        delete image.dataset.loading;
+        unload(image);
         preloader.retry(index);
         load(image);
       };
@@ -7522,64 +7734,59 @@ function loadMangaImages() {
     };
     image.onerror = fail;
     try {
-      const { url } = await preloader.request(index);
-      if (!disposed) image.src = url;
-    } catch {
-      fail();
+      const { url, blob } = await preloader.request(index, false);
+      if (!isCurrent()) return;
+      if (blob) attempt.objectUrl = URL.createObjectURL(blob);
+      image.src = attempt.objectUrl || url;
+    } catch (error) {
+      if (!isCurrent()) return;
+      if (error.name === "AbortError") unload(image);
+      else fail();
     }
   };
-  const observer = new IntersectionObserver(
+  const observer = globalThis.IntersectionObserver && new IntersectionObserver(
     (entries) => {
       entries.forEach(({ target, isIntersecting }) => {
-        if (!isIntersecting) return;
-        observer.unobserve(target);
-        load(target);
+        if (isIntersecting) {
+          nearbyMangaImages.add(target);
+          load(target);
+        } else {
+          nearbyMangaImages.delete(target);
+          unload(target);
+        }
       });
+      queueMangaScrollUpdate();
     },
     { root: mangaStage, rootMargin: "600px 0px" },
   );
+  const space = viewportSpace(mangaStage);
   mangaStage.querySelectorAll("img[data-page-index]").forEach((image) => {
     const page = pages[Number(image.dataset.pageIndex)];
-    sizeMangaImage(
-      image,
-      Number(page.width || page.mediaWidth) || 800,
-      Number(page.height || page.mediaHeight) || 1200,
-    );
-    if (mangaState.mode === "horizontal") load(image);
+    sizeMangaImage(image, mangaDimensions(page), space);
+    if (!observer || mangaState.mode === "horizontal") {
+      nearbyMangaImages.add(image);
+      load(image);
+    }
     else observer.observe(image);
   });
   disposeMangaImages = () => {
-    disposed = true;
-    observer.disconnect();
+    observer?.disconnect();
+    displayed.forEach((_, image) => unload(image));
   };
 }
 
-function resizeMangaImages() {
+function resizeMangaImages(anchor) {
   if (!mangaReader.classList.contains("active")) return;
-  const keepTop = mangaStage.scrollTop > 0;
-  const keepLeft = mangaStage.scrollLeft > 0;
-  const current = (keepTop || keepLeft) && mangaStage.querySelector(
-    `img[data-page-index="${mangaState.index}"]`,
-  );
-  const before = current ? current.getBoundingClientRect() : null;
-  const viewport = before?.height && before.width ? mangaStage.getBoundingClientRect() : null;
+  const current = selectedMangaImage();
+  const position = anchor && "y" in anchor ? anchor : readingAnchor(mangaStage, current);
+  const space = viewportSpace(mangaStage);
   mangaStage.querySelectorAll("img").forEach((image) => {
     const page = mangaState.pages[Number(image.dataset.pageIndex)];
-    sizeMangaImage(
-      image,
-      image.naturalWidth || Number(page.width) || 800,
-      image.naturalHeight || Number(page.height) || 1200,
-    );
+    sizeMangaImage(image, mangaDimensions(page, image), space);
   });
-  if (!viewport) return;
-  const after = current.getBoundingClientRect();
-  mangaStage.scrollTo({
-    top: keepTop ? mangaStage.scrollTop + after.top - viewport.top +
-      (viewport.top - before.top) * after.height / before.height : 0,
-    left: keepLeft ? mangaStage.scrollLeft + after.left - viewport.left +
-      (viewport.left - before.left) * after.width / before.width : 0,
-    behavior: "instant",
-  });
+  restoreReadingAnchor(mangaStage, current, position, mangaState.mode === "vertical" && mangaState.index > 0);
+  updateMangaControls();
+  updateMangaReadingProgress();
 }
 window.addEventListener("resize", resizeMangaImages);
 
@@ -7602,9 +7809,27 @@ function updateMangaCounter() {
 }
 
 function setMangaMode(mode) {
+  const anchor = readingAnchor(mangaStage, selectedMangaImage());
   mangaState.mode = mode;
+  mangaState.autoDecide = false;
+  mangaState.preference.layout = mode;
+  if (mode === "horizontal" && mangaState.fit === "continuous") {
+    mangaState.fit = "width";
+    mangaState.preference.fit = "width";
+    localStorage.setItem("vault_manga_fit", "width");
+  }
   localStorage.setItem("vault_manga_mode", mode);
-  renderMangaReader();
+  renderMangaReader(anchor);
+}
+
+function scrollReading(stage, key) {
+  if (key === "Home" || key === "End") {
+    stage.scrollTop = key === "Home" ? 0 : stage.scrollHeight;
+    return;
+  }
+  const forward = key === "ArrowDown" || key === "PageDown";
+  const step = key.startsWith("Arrow") ? Math.min(90, stage.clientHeight / 5) : stage.clientHeight * 0.82;
+  stage.scrollBy({ top: forward ? step : -step, behavior: preferredScrollBehavior() });
 }
 
 function navigateManga(direction) {
@@ -7617,46 +7842,84 @@ function navigateManga(direction) {
   }
   const next = mangaState.index + direction;
   if (next < 0 || next >= mangaState.pages.length) return;
+  saveMangaPosition();
   mangaState.index = next;
-  renderMangaReader();
+  const page = mangaState.pages[next];
+  mangaState.preference = readingPreferences(page, mangaDimensions(page), mangaDefaults());
+  mangaState.fit = mangaState.preference.fit;
+  mangaState.mode = mangaLayout(mangaDimensions(page));
+  mangaState.autoDecide = true;
+  mangaPreloader?.focus(next);
+  renderMangaReader(imagePosition(page));
 }
 
 function setMangaZoom(nextZoom) {
+  const image = selectedMangaImage();
+  const anchor = readingAnchor(mangaStage, image);
   mangaState.zoom = Math.max(
     0.1,
     Math.min(4, Math.round(nextZoom * 100) / 100),
   );
   localStorage.setItem("vault_manga_zoom", String(mangaState.zoom));
   mangaReader.style.setProperty("--manga-zoom", String(mangaState.zoom));
+  restoreReadingAnchor(mangaStage, image, anchor, mangaState.mode === "vertical" && mangaState.index > 0);
   updateMangaControls();
+  updateMangaReadingProgress();
 }
 
 function updateMangaIndexFromScroll() {
   if (mangaState.mode !== "vertical") return;
-  const pages = [...mangaStage.querySelectorAll(".manga-page-stack")];
   let closestIndex = mangaState.index;
   const stage = mangaStage.getBoundingClientRect();
   let mostVisible = 0;
-  pages.forEach((page) => {
+  nearbyMangaImages.forEach((page) => {
     const rect = page.getBoundingClientRect();
     const visible =
       Math.min(rect.bottom, stage.bottom) - Math.max(rect.top, stage.top);
     if (visible > mostVisible) {
       mostVisible = visible;
-      closestIndex = Number(page.dataset.index || 0);
+      closestIndex = Number(page.dataset.pageIndex);
     }
   });
   if (closestIndex === mangaState.index) return;
   mangaState.index = closestIndex;
+  mangaPreloader?.focus(closestIndex);
   mangaTranslator?.navigate(closestIndex);
   updateMangaCounter();
 }
 
+function updateMangaReadingProgress() {
+  const output = $("mangaReadingProgress");
+  output.hidden = mangaStage.scrollHeight <= mangaStage.clientHeight + 1;
+  if (!output.hidden) output.value = `${Math.round(scrollProgress(mangaStage) * 100)}%`;
+}
+
+function saveMangaPosition() {
+  if (!mangaReader.classList.contains("active")) return;
+  const image = selectedMangaImage();
+  if (image?.dataset.naturalWidth && image.clientHeight > mangaStage.clientHeight)
+    rememberImagePosition(mangaState.pages[mangaState.index], readingAnchor(mangaStage, image));
+}
+
+function queueMangaScrollUpdate() {
+  if (mangaScrollFrame) return;
+  mangaScrollFrame = requestAnimationFrame(() => {
+    mangaScrollFrame = 0;
+    if (!mangaReader.classList.contains("active")) return;
+    updateMangaIndexFromScroll();
+    updateMangaReadingProgress();
+    clearTimeout(mangaPositionTimer);
+    mangaPositionTimer = setTimeout(saveMangaPosition, 250);
+  });
+}
+
 function closeMangaReader() {
+  clearTimeout(mangaPositionTimer);
+  saveMangaPosition();
   if (mangaReader.classList.contains("active") && mangaState.pages.length) {
     const page = mangaState.pages[mangaState.index];
     if (page) {
-      const changes = files
+      const changes = mangaState.pages
         .filter(
           (f) =>
             f.folderId === page.folderId && f.mangaProgress && f.id !== page.id,
@@ -7671,7 +7934,9 @@ function closeMangaReader() {
         id: page.id,
         data: {
           mangaProgress:
-            mangaState.index < mangaState.pages.length - 1
+            mangaState.index < mangaState.pages.length - 1 ||
+              (mangaState.mode === "vertical" && scrollProgress(mangaStage) > 0 &&
+                scrollProgress(mangaStage) < 0.98)
               ? { index: mangaState.index, folderId: page.folderId }
               : null,
           lastViewedAt: serverTimestamp(),
@@ -7705,7 +7970,39 @@ mangaZoomOut.onclick = () => setMangaZoom(mangaState.zoom - 0.1);
 mangaZoomIn.onclick = () => setMangaZoom(mangaState.zoom + 0.1);
 mangaFullscreen.onclick = () => toggleFullscreen(mangaReader);
 mangaClose.onclick = closeMangaReader;
-mangaStage.addEventListener("scroll", updateMangaIndexFromScroll);
+mangaStage.addEventListener("scroll", queueMangaScrollUpdate, { passive: true });
+window.addEventListener("pagehide", saveMangaPosition);
+$("mangaReadingOptions").innerHTML = readingOptions();
+const mangaReadingOptions = $("mangaReadingOptions").querySelector("details");
+mangaReadingOptions.addEventListener("toggle", () => resizeMangaImages());
+bindReadingOptions(
+  mangaReadingOptions,
+  () => {
+    const file = mangaState.pages[mangaState.index];
+    if (!file) return {};
+    const dimensions = mangaDimensions(file, selectedMangaImage());
+    const { width, threshold } = mangaState.resolvePreference(file, dimensions);
+    return {
+      file,
+      dimensions,
+      preference: { ...mangaState.preference, width, threshold },
+    };
+  },
+  (preference) => {
+    const image = selectedMangaImage();
+    const anchor = readingAnchor(mangaStage, image);
+    mangaState.resolvePreference = readingPreferenceResolver(mangaDefaults());
+    mangaState.autoDecide = false;
+    mangaState.preference = preference;
+    mangaState.fit = preference.fit;
+    const mode = mangaLayout(mangaDimensions(mangaState.pages[mangaState.index], image));
+    if (mode !== mangaState.mode) {
+      mangaState.mode = mode;
+      renderMangaReader(anchor);
+    } else resizeMangaImages(anchor);
+  },
+  mangaDefaults,
+);
 
 // ??? Upload ???????????????????????????????????????????????
 function requestUpload() {
@@ -9536,6 +9833,7 @@ async function scrubPrivateTraces(rows) {
   closeLightbox();
   lightboxFiles = [];
   closeMangaReader();
+  forgetImageReading(ids, rows.filter((row) => row.collection === "vault_folders").map((row) => row.id));
   closeFolderCoverPicker();
   infoModal.classList.remove("active");
   infoModalBody.replaceChildren();

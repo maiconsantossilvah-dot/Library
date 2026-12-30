@@ -2,6 +2,8 @@
 
 ## Uso
 
+Para webtoons e capítulos em um único arquivo, consulte os [modos e preferências de leitura vertical](vertical-reader.md).
+
 Abra a pasta, escolha **Ler pasta** no menu de uma imagem e use o botão **Traduzir mangá** ao lado dos controles de zoom. Para uma instalação nova, a origem começa em **Detectar automaticamente**. Sua escolha manual fica salva no navegador. O destino padrão é português brasileiro. Espanhol e inglês também estão disponíveis. A detecção pode reconhecer balões independentes com idiomas diferentes e demora mais que a seleção manual. Páginas com poucos caracteres ou só ideogramas podem exigir a escolha da origem.
 
 **Traduzir página** prioriza a imagem atual. **Traduzir ao navegar** antecipa duas páginas por padrão, com ajuste de zero a cinco. **Capítulo inteiro** inclui todas as imagens da pasta em ordem de leitura. Uma tarefa por vez usa o mecanismo local. **Pausar** interrompe o trabalho em andamento. **Retomar** reinicia a página interrompida e reaproveita arquivos completos. Fechar o painel mantém o processamento. Fechar o leitor termina o worker.
