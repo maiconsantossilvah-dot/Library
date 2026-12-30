@@ -43,7 +43,7 @@ export function installAppearance() {
     afterDark.setAttribute("aria-pressed", String(night));
     document.getElementById("afterDarkToggleText").textContent = label;
     document.querySelector('meta[name="theme-color"]').content = {
-      dark: "#101214",
+      dark: "#10171e",
       light: "#f8f9fa",
       classic: "#111c18",
       "after-dark": "#140d15",

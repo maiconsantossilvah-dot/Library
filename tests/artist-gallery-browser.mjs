@@ -225,9 +225,16 @@ try {
   await screenshot("visualizador-da-galeria");
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.activeElement?.textContent.trim() === "Observatório ao anoitecer.jpg");
+  assert.equal(await grid.locator(".file-menu-item").count(), 0);
   await art.click({ button: "right" });
-  assert.equal(await grid.getByRole("button", { name: "Info completa", exact: true }).isVisible(), true);
+  const info = grid.getByRole("menuitem", { name: "Info completa", exact: true });
+  assert.equal(await info.isVisible(), true);
+  assert.equal(await grid.getByRole("menuitem", { name: "Abrir", exact: true }).evaluate(el => el === document.activeElement), true);
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await grid.getByRole("menuitem", { name: "Ler pasta", exact: true }).evaluate(el => el === document.activeElement), true);
   await page.keyboard.press("Escape");
+  assert.equal(await art.evaluate(el => el.closest(".file-card").querySelector(".action-menu-btn") === document.activeElement), true);
+  assert.equal(await grid.locator(".file-menu-item").count(), 0);
   await page.selectOption("#artistLayoutSelect", "masonry");
   assert.equal(await grid.getAttribute("data-layout"), "masonry");
   await page.selectOption("#artistLayoutSelect", "grid");

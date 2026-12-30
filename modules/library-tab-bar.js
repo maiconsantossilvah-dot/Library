@@ -1,4 +1,5 @@
 import { icon } from "./icons.js";
+import { handleMenuKeys } from "./interface.js";
 
 const TAB_TYPE = "application/x-vault-library-tab";
 const HOVER_DELAY = 450;
@@ -8,6 +9,8 @@ export function installLibraryTabBar(host, api) {
   const list = host.querySelector("[data-library-tablist]");
   const menu = host.querySelector('[role="menu"]');
   const split = host.querySelector("[data-library-split]");
+  const overflow = host.querySelector("[data-library-overflow]");
+  const overflowCount = overflow.querySelector("[data-library-overflow-count]");
   const nodes = new Map();
   let draggedId = null;
   let hoverTarget = null;
@@ -15,6 +18,7 @@ export function installLibraryTabBar(host, api) {
   let menuAnchor;
   let renderedActiveId;
   let nextTabId = 0;
+  let overflowFrame;
 
   function clearDrop() {
     clearTimeout(hoverTimer);
@@ -28,36 +32,30 @@ export function installLibraryTabBar(host, api) {
     menu.hidden = true;
     menu.replaceChildren();
     menuAnchor?.removeAttribute("aria-expanded");
-    if (restoreFocus) menuAnchor?.focus({ preventScroll: true });
+    if (restoreFocus) {
+      if (menuAnchor?.hidden) focusActive();
+      else menuAnchor?.focus({ preventScroll: true });
+    }
     menuAnchor = null;
   }
 
-  function showMenu(item, x, y) {
+  function openMenu(anchor, x, y, label, entries) {
     closeMenu();
-    const id = item.dataset.tabId;
-    const index = api.tabs.tabs.findIndex((tab) => tab.id === id);
-    const anchor = item.querySelector('[role="tab"]');
     menuAnchor = anchor;
     anchor.setAttribute("aria-expanded", "true");
-    const entries = [
-      ["Nova aba", "new"],
-      ["Duplicar aba", "duplicate"],
-      ["Fechar aba", "close"],
-      ["Fechar outras abas", "others", api.tabs.tabs.length < 2],
-      ["Fechar abas à direita", "right", index === api.tabs.tabs.length - 1],
-      ["Reabrir aba fechada", "reopen", !api.tabs.canReopen],
-    ];
+    menu.setAttribute("aria-label", label);
     menu.replaceChildren(
-      ...entries.map(([label, command, disabled]) => {
+      ...entries.map(([text, action, disabled, title]) => {
         const button = document.createElement("button");
         button.type = "button";
         button.setAttribute("role", "menuitem");
         button.tabIndex = -1;
         button.disabled = !!disabled;
-        button.textContent = label;
+        button.textContent = text;
+        if (title) button.title = title;
         button.onclick = () => {
           closeMenu();
-          api.command(command, id, { focus: true });
+          action?.();
         };
         return button;
       }),
@@ -73,10 +71,58 @@ export function installLibraryTabBar(host, api) {
     );
     menu.style.left = left + "px";
     menu.style.top = top + "px";
-    menu.firstElementChild.focus();
+    menu.querySelector("button:not(:disabled)")?.focus();
+  }
+
+  function showMenu(item, x, y) {
+    const id = item.dataset.tabId;
+    const { tabs } = api.tabs;
+    const index = tabs.findIndex((tab) => tab.id === id);
+    const command = (name) => () => api.command(name, id, { focus: true });
+    const reorder = (offset) => () => api.reorder(id, tabs[index + offset].id, offset > 0, true);
+    openMenu(item.querySelector('[role="tab"]'), x, y, "Opções da aba", [
+      ["Nova aba", command("new")],
+      ["Duplicar aba", command("duplicate")],
+      ["Mover à esquerda", reorder(-1), index === 0],
+      ["Mover à direita", reorder(1), index === tabs.length - 1],
+      ["Fechar aba", command("close")],
+      ["Fechar outras abas", command("others"), tabs.length < 2],
+      ["Fechar abas à direita", command("right"), index === tabs.length - 1],
+      ["Reabrir aba fechada", command("reopen"), !api.tabs.canReopen],
+    ]);
+  }
+
+  function tabsOutsideList() {
+    const { left, right } = list.getBoundingClientRect();
+    return api.tabs.tabs.filter(({ id }) => {
+      const bounds = nodes.get(id)?.getBoundingClientRect();
+      return bounds && (bounds.left < left - 1 || bounds.right > right + 1);
+    });
+  }
+
+  function scheduleOverflow() {
+    if (overflowFrame || !window.requestAnimationFrame) return;
+    overflowFrame = window.requestAnimationFrame(() => {
+      overflowFrame = null;
+      if (host.hidden || !list.clientWidth) return;
+      const reserve = overflow.hidden ? 0
+        : overflow.offsetWidth + (Number.parseFloat(getComputedStyle(host).columnGap) || 0);
+      const needed = list.scrollWidth > list.clientWidth + reserve + 1;
+      if (needed === overflow.hidden) {
+        overflow.hidden = !needed;
+        if (needed) keepInView(nodes.get(api.tabs.active.id));
+        else if (menuAnchor === overflow) closeMenu(true);
+      }
+      if (!needed) return;
+      const count = tabsOutsideList().length;
+      const label = "+" + count;
+      if (overflowCount.textContent !== label) overflowCount.textContent = label;
+      overflow.title = count === 1 ? "Uma aba fora da faixa" : count + " abas fora da faixa";
+    });
   }
 
   function keepInView(item) {
+    if (!item) return;
     const tabBounds = item.getBoundingClientRect();
     const listBounds = list.getBoundingClientRect();
     if (tabBounds.left < listBounds.left)
@@ -153,6 +199,7 @@ export function installLibraryTabBar(host, api) {
       keepInView(nodes.get(active.id));
       renderedActiveId = active.id;
     }
+    scheduleOverflow();
   }
 
   function tabItem(event) {
@@ -162,6 +209,20 @@ export function installLibraryTabBar(host, api) {
   host.querySelector("[data-library-add]").onclick = () =>
     api.command("new", null, { focus: true });
   split.onclick = () => api.command("split");
+  overflow.onclick = () => {
+    if (menuAnchor === overflow) {
+      closeMenu(true);
+      return;
+    }
+    const bounds = overflow.getBoundingClientRect();
+    const entries = tabsOutsideList().map(tab => {
+      const { title, path } = api.location(tab.folderId);
+      return [title, () => api.command("activate", tab.id, { focus: true }), false, path];
+    });
+    if (entries.length) openMenu(overflow, bounds.left, bounds.bottom, "Abas fora da faixa", entries);
+  };
+  list.addEventListener("scroll", scheduleOverflow, { passive: true });
+  if ("ResizeObserver" in window) new ResizeObserver(scheduleOverflow).observe(list);
   list.addEventListener("click", (event) => {
     const item = tabItem(event);
     if (!item) return;
@@ -224,29 +285,9 @@ export function installLibraryTabBar(host, api) {
       api.command("activate", target.id, { focus: true });
     }
   });
-  menu.addEventListener("keydown", (event) => {
-    const items = [...menu.querySelectorAll("button:not(:disabled)")];
-    const index = items.indexOf(document.activeElement);
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      closeMenu(true);
-    } else if (event.key === "Tab") {
-      closeMenu(true);
-    } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
-      event.preventDefault();
-      const step = event.key === "ArrowUp" ? -1 : 1;
-      const next =
-        event.key === "Home"
-          ? items[0]
-          : event.key === "End"
-            ? items.at(-1)
-            : items[(index + step + items.length) % items.length];
-      next.focus();
-    }
-  });
+  menu.addEventListener("keydown", event => handleMenuKeys(event, menu, closeMenu));
   document.addEventListener("pointerdown", (event) => {
-    if (!menu.contains(event.target)) closeMenu();
+    if (!menu.contains(event.target) && !overflow.contains(event.target)) closeMenu();
   });
   host.addEventListener("focusout", (event) => {
     if (event.relatedTarget && !host.contains(event.relatedTarget)) closeMenu();

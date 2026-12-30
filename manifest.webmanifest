@@ -5,8 +5,8 @@
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#101214",
-  "theme_color": "#101214",
+  "background_color": "#10171e",
+  "theme_color": "#10171e",
   "icons": [
     {
       "src": "./icons/vault-icon.svg",

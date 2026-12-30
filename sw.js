@@ -1,6 +1,6 @@
 // These concrete defaults also run when GitHub Pages serves the repository root.
 // The optional build replaces these asset declarations with hashed assets.
-const CACHE_NAME = "vault-shell-source-v50";
+const CACHE_NAME = "vault-shell-source-v54";
 const OPTIONAL_ASSETS = ["./assets/after-dark-hero.webp"];
 const SOURCE_ASSETS = [
   "./oauth-complete.html",
@@ -8,6 +8,9 @@ const SOURCE_ASSETS = [
   "./legal.css",
   "./styles/hall.css",
   "./styles/tokens.css",
+  "./styles/desktop-shell.css",
+  "./styles/hall-editorial.css",
+  "./styles/shared-controls.css",
   "./styles/interface.css",
   "./modules/appearance.js",
   "./modules/hall-model.js",

@@ -1,4 +1,91 @@
 import { hydrateIcons } from "./icons.js";
+
+export function handleMenuKeys(event, menu, close) {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    close(true);
+  } else if (event.key === "Tab") {
+    close(true);
+  } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+    const items = [...menu.querySelectorAll('[role="menuitem"]:not(:disabled)')];
+    if (!items.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const index = items.indexOf(document.activeElement);
+    const step = event.key === "ArrowUp" ? -1 : 1;
+    const next = event.key === "Home" || index < 0 && step > 0 ? items[0]
+      : event.key === "End" || index < 0 ? items.at(-1)
+      : items[(index + step + items.length) % items.length];
+    next.focus();
+  }
+}
+
+function installTooltips(mobile) {
+  const tip = document.createElement("div");
+  tip.id = "vaultTooltip";
+  tip.className = "vault-tooltip";
+  tip.setAttribute("role", "tooltip");
+  tip.hidden = true;
+  document.body.append(tip);
+  let trigger, enter, leave;
+  const targetOf = event => event.target.closest?.("[data-vault-tooltip]");
+  function dismiss() {
+    clearTimeout(enter);
+    clearTimeout(leave);
+    if (trigger?.getAttribute("aria-describedby") === tip.id)
+      trigger.removeAttribute("aria-describedby");
+    if (!tip.hidden) tip.hidden = true;
+    trigger = null;
+  }
+  function schedule(target, delay) {
+    if (!target || mobile.matches || target.disabled || trigger === target) return;
+    dismiss();
+    trigger = target;
+    enter = setTimeout(() => {
+      if (!target.isConnected || !target.getClientRects().length || target.closest("[inert]")) {
+        dismiss();
+        return;
+      }
+      const content = target.dataset.vaultTooltip;
+      if (!content) return;
+      tip.textContent = content;
+      tip.hidden = false;
+      const { left, width, top, bottom } = target.getBoundingClientRect();
+      tip.style.left = Math.max(8, Math.min(left + (width - tip.offsetWidth) / 2,
+        window.innerWidth - tip.offsetWidth - 8)) + "px";
+      tip.style.top = (bottom + tip.offsetHeight + 12 <= window.innerHeight
+        ? bottom + 6 : Math.max(8, top - tip.offsetHeight - 6)) + "px";
+      if (content !== target.getAttribute("aria-label") && !target.hasAttribute("aria-describedby"))
+        target.setAttribute("aria-describedby", tip.id);
+    }, delay);
+  }
+  document.addEventListener("pointerover", event => {
+    if (event.pointerType !== "mouse") return;
+    if (tip.contains(event.target)) clearTimeout(leave);
+    else schedule(targetOf(event), 320);
+  });
+  document.addEventListener("pointerout", event => {
+    if (!trigger || !trigger.contains(event.target) && !tip.contains(event.target)) return;
+    const next = event.relatedTarget;
+    if (next?.nodeType && (trigger.contains(next) || tip.contains(next))) return;
+    clearTimeout(leave);
+    leave = setTimeout(dismiss, 100);
+  });
+  document.addEventListener("focusin", event => {
+    if (event.target.matches?.(":focus-visible")) schedule(targetOf(event), 140);
+  });
+  document.addEventListener("focusout", event => {
+    if (targetOf(event) === trigger) dismiss();
+  });
+  document.addEventListener("pointerdown", dismiss, true);
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") dismiss();
+  }, true);
+  window.addEventListener("resize", dismiss);
+  window.addEventListener("scroll", dismiss, true);
+}
+
 export function installInterface() {
   const $ = (id) => document.getElementById(id);
   const visible = (el) =>
@@ -28,6 +115,7 @@ export function installInterface() {
   backdrop.setAttribute("aria-label", "Fechar navegação");
   backdrop.hidden = true;
   document.querySelector(".app-frame").append(backdrop);
+  installTooltips(mobile);
   backdrop.onclick = () => sidebar.classList.remove("mobile-open");
   function refresh() {
     hydrateIcons();
@@ -99,14 +187,6 @@ export function installInterface() {
       el.disabled = el.classList.contains("empty");
       el.setAttribute("aria-label", "Expandir ou recolher subpastas");
     });
-    document
-      .querySelectorAll('.file-action-menu[role="menu"]')
-      .forEach((el) => {
-        el.removeAttribute("role");
-        el.querySelectorAll('[role="menuitem"]').forEach((b) =>
-          b.removeAttribute("role"),
-        );
-      });
   }
   new MutationObserver(refresh).observe(document.body, {
     subtree: true,
@@ -182,9 +262,6 @@ export function installInterface() {
         document
           .querySelectorAll(".topbar-panel:not([hidden]) .panel-close")
           .forEach((el) => el.click());
-        document
-          .querySelector(".file-card.menu-open .action-menu-btn")
-          ?.focus();
       }
     },
     true,

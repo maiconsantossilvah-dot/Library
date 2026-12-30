@@ -39,6 +39,7 @@ export function installLibraryPanes(host, scrollArea, api) {
       emptyActions: part("empty-actions"),
       more: part("more"),
       caption: part("caption"),
+      focusLabel: part("focus-label"),
       back: part("back"),
       forward: part("forward"),
       up: part("up"),
@@ -153,13 +154,32 @@ export function installLibraryPanes(host, scrollArea, api) {
 
   function updateNavigation(pane, activeId) {
     const tab = pane.tab;
-    const { path } = api.location(tab.folderId);
-    if (pane.caption.textContent !== path) {
-      pane.caption.textContent = path;
+    const { path, segments } = api.location(tab.folderId);
+    const captionKey = JSON.stringify(segments);
+    if (pane.captionKey !== captionKey) {
+      pane.captionKey = captionKey;
       pane.caption.title = path;
+      pane.caption.replaceChildren(...segments.map((segment, index) => {
+        const current = index === segments.length - 1;
+        const entry = document.createElement(current ? "span" : "button");
+        entry.textContent = segment.name;
+        if (current) entry.setAttribute("aria-current", "page");
+        else {
+          entry.type = "button";
+          entry.onclick = () => {
+            api.navigate("open", pane.tab, segment.id);
+            pane.caption.focus({ preventScroll: true });
+          };
+        }
+        return entry;
+      }));
     }
     pane.element.setAttribute("aria-label", path);
-    pane.element.classList.toggle("is-active", tab.id === activeId);
+    const active = tab.id === activeId;
+    pane.element.classList.toggle("is-active", active);
+    const indicator = active ? "Em foco"
+      : pane.element.dataset.position === "0" ? "Painel esquerdo" : "Painel direito";
+    if (pane.focusLabel.textContent !== indicator) pane.focusLabel.textContent = indicator;
     pane.element.dataset.tabId = tab.id;
     pane.back.disabled = !tab.back.length;
     pane.forward.disabled = !tab.forward.length;

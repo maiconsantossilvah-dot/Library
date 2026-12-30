@@ -46,6 +46,9 @@ test("app: escopo persistido isola hall, busca, capas e pastas; inclusão vincul
     }),
   );
   localStorage.setItem("vault_drive_account_view", "ac1");
+  localStorage.setItem("vault_recently_viewed_v1", JSON.stringify([
+    { id: "a", viewedAt: 20 }, { id: "b", viewedAt: 10 },
+  ]));
   await import("../app.js");
   const store = await import("../modules/local-store.js"),
     db = await store.openLocalStore();
@@ -77,6 +80,13 @@ test("app: escopo persistido isola hall, busca, capas e pastas; inclusão vincul
     provider: "google-drive",
     driveFileId: "drive-b",
   });
+  await store.setDoc(store.doc(db, "vault_scope_settings", "all"), {
+    hidePreviews: false,
+    blocks: [
+      { id: "accesses", order: 0, enabled: true },
+      { id: "accounts", order: 1, enabled: true },
+    ],
+  });
   await tick();
   assert.equal(document.getElementById("accountViewSelect").value, "ac1");
   assert.match(
@@ -87,6 +97,14 @@ test("app: escopo persistido isola hall, busca, capas e pastas; inclusão vincul
   await tick();
   assert.equal(document.getElementById("dashTotal").textContent, "1");
   assert.equal(document.querySelectorAll(".hall-account").length, 1);
+  assert.match(document.querySelector(".hall-block-accesses").textContent, /Somente conta A/);
+  assert.doesNotMatch(document.querySelector(".hall-block-accesses").textContent, /Somente conta B/);
+  document.getElementById("quickDiscreet").click();
+  await tick();
+  assert.equal(document.querySelector(".hall-block-accesses"), null);
+  document.getElementById("quickDiscreet").click();
+  await tick();
+  assert.ok(document.querySelector(".hall-block-accesses"));
   document.getElementById("navFiles").click();
   assert.match(
     document.getElementById("fileGrid").textContent,

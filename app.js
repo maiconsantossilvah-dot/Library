@@ -51,7 +51,7 @@ import {
   migrateBackup,
 } from "./modules/hall-model.js";
 import { icon, hydrateIcons } from "./modules/icons.js";
-import { installInterface } from "./modules/interface.js";
+import { handleMenuKeys, installInterface } from "./modules/interface.js";
 import { registerPwa } from "./modules/pwa.js";
 import { installPrivacy } from "./modules/privacy.js";
 import { installPrivateVault } from "./modules/vault-interface.js";
@@ -1446,7 +1446,7 @@ function closeAccountsModal() {
     getComputedStyle(accountModalReturnFocus).visibility !== "hidden";
   (returnTargetIsVisible
     ? accountModalReturnFocus
-    : $("sidebarOpenBtn")
+    : $("openConfigBtn")
   )?.focus?.();
   accountModalReturnFocus = null;
 }
@@ -2308,11 +2308,15 @@ function persistPinnedFolders() {
   );
 }
 
+function visiblePinnedFolders() {
+  return [...pinnedFolderIds]
+    .map((id) => getFolder(id))
+    .filter((folder) => folder && !folder.privateVault && !folder.deletedAt && matchesAccountView(folder));
+}
+
 function renderPinnedFolders() {
   if (!pinnedFoldersSection || !pinnedFolderList) return;
-  const pinned = [...pinnedFolderIds]
-    .map((id) => getFolder(id))
-    .filter((folder) => folder && matchesAccountView(folder));
+  const pinned = visiblePinnedFolders();
   pinnedFoldersSection.hidden = pinned.length === 0;
   pinnedFolderList.innerHTML = pinned
     .map(
@@ -2606,10 +2610,12 @@ function travelLibraryTab(direction) {
 
 function describeLibraryLocation(folderId) {
   const folder = getFolder(folderId);
+  const segments = [{ id: ROOT_ID, name: "Biblioteca" }, ...getFolderPath(folderId)];
   return {
     title: folder?.name || "Biblioteca",
     iconName: folder ? "Folder" : "Library",
-    path: folder ? "Biblioteca / " + getFolderPathLabel(folderId) : "Biblioteca",
+    path: segments.map(({ name }) => name).join(" / "),
+    segments,
   };
 }
 
@@ -3637,10 +3643,6 @@ function makeFileCard(file, tab = libraryTabs.active, artwork = false) {
     file.isScreenshot ? "Captura de tela" : "",
     file.suggestedAlbumLabel || "",
   ].filter(Boolean);
-  const canUseAsCover =
-    !!file.folderId && (file.fileType === "image" || file.fileType === "video");
-  const canReadAsManga = file.fileType === "image";
-  const canCopyAcrossAccounts = isGoogleDriveRecord(file);
   const thumbBlock = `
     <div class="file-thumb">
       ${thumbHtml}
@@ -3657,31 +3659,10 @@ function makeFileCard(file, tab = libraryTabs.active, artwork = false) {
       <div class="file-card-heading">
         <button type="button" class="file-name" title="${esc(file.name)}">${esc(file.name)}</button>
         <div class="file-actions">
-          ${
-            isTrash
-              ? `<button class="file-action-btn restore-btn" title="Restaurar">Restaurar</button>
-               <button class="file-action-btn action-menu-btn" title="Mais opções" aria-label="Mais opções" aria-expanded="false" type="button">${icon("MoreHorizontal")}</button>
-               <div class="file-action-menu" role="menu">
-                 <button class="file-menu-item permanent-delete" type="button" role="menuitem">Excluir definitivo</button>
-               </div>`
-              : `${artwork ? "" : `<button class="file-action-btn download-btn" title="Baixar arquivo" aria-label="Baixar ${esc(file.name)}" type="button">${icon("Download")}</button>`}
-               <button class="file-action-btn action-menu-btn" title="Mais opções" aria-label="Mais opções" aria-expanded="false" type="button">${icon("MoreHorizontal")}</button>
-               <div class="file-action-menu" role="menu">
-                 ${artwork ? `<button class="file-menu-item download-btn" type="button" role="menuitem">Baixar</button>` : ""}
-                 <button class="file-menu-item move-btn" type="button" role="menuitem">Mover para pasta</button>
-                 <button class="file-menu-item description-btn" type="button" role="menuitem">Descrição</button>
-                 <button class="file-menu-item rename-btn" type="button" role="menuitem">Renomear</button>
-                 <button class="file-menu-item info-btn" type="button" role="menuitem">Info completa</button>
-                 <button class="file-menu-item tags-btn" type="button" role="menuitem">Etiquetas</button>
-                 <button class="file-menu-item private-vault-btn" type="button" role="menuitem">Guardar no cofre</button>
-                 <button class="file-menu-item share-btn" type="button" role="menuitem">Copiar link</button>
-                 ${canCopyAcrossAccounts ? `<button class="file-menu-item copy-account-btn" type="button" role="menuitem">Copiar para outra conta</button><button class="file-menu-item move-account-btn" type="button" role="menuitem">Mover para outra conta</button>` : ""}
-                 ${canReadAsManga ? `<button class="file-menu-item manga-btn-card" type="button" role="menuitem">Ler pasta</button>` : ""}
-                 ${canUseAsCover ? `<button class="file-menu-item cover-btn" type="button" role="menuitem">Usar como capa</button>` : ""}
-                 <button class="file-menu-item danger file-delete" type="button" role="menuitem">Enviar para lixeira</button>
-                 ${file.missing ? '<button class="file-menu-item remove-missing-record" type="button" role="menuitem">Remover registro ausente</button>' : ""}
-               </div>`
-          }
+          ${isTrash ? '<button class="file-action-btn restore-btn" title="Restaurar">Restaurar</button>'
+            : artwork ? "" : `<button class="file-action-btn download-btn" title="Baixar arquivo" aria-label="Baixar ${esc(file.name)}" type="button">${icon("Download")}</button>`}
+          <button class="file-action-btn action-menu-btn" title="Mais opções" aria-label="Mais opções" aria-haspopup="menu" aria-expanded="false" type="button">${icon("MoreHorizontal")}</button>
+          <div class="file-action-menu" role="menu" aria-label="Opções de ${esc(file.name)}"></div>
         </div>
       </div>
       ${artwork ? "" : `<div class="file-card-details">
@@ -3708,11 +3689,21 @@ function makeFileCard(file, tab = libraryTabs.active, artwork = false) {
     const shouldOpen = !actionMenu?.classList.contains("active");
     closeActionMenus();
     if (shouldOpen && actionMenu) {
+      if (!actionMenu.childElementCount) populateMenu();
       actionMenu.classList.add("active");
       card.classList.add("menu-open");
       actionMenuBtn.setAttribute("aria-expanded", "true");
       actionMenu.scrollTop = 0;
       positionActionMenu(actionMenu);
+      actionMenu.querySelector('[role="menuitem"]')?.focus({ preventScroll: true });
+    }
+  });
+  actionMenu?.addEventListener("keydown", event => handleMenuKeys(event, actionMenu, closeActionMenus));
+  actionMenuBtn?.addEventListener("keydown", event => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (actionMenu.classList.contains("active")) actionMenu.querySelector('[role="menuitem"]')?.focus();
+      else actionMenuBtn.click();
     }
   });
   card
@@ -3722,27 +3713,28 @@ function makeFileCard(file, tab = libraryTabs.active, artwork = false) {
   const bindAction = (selector, handler) => {
     card.querySelector(selector)?.addEventListener("click", (e) => {
       e.stopPropagation();
-      closeActionMenus();
+      closeActionMenus(!!e.target.closest(".file-action-menu"));
       handler();
     });
   };
   bindAction(".hall-pin-btn", () =>
     hallUI.editPin(file).catch((error) => showToast(error.message, "error")),
   );
-  bindAction(".download-btn", () =>
-    unavailableAccount ? openAccountsModal() : downloadStoredFile(file),
-  );
-  bindAction(".move-account-btn", () => copyFileToAnotherAccount(file, true));
-  bindAction(".file-delete", () => deleteFile(file));
-  bindAction(".remove-missing-record", async () => {
-    if (
-      await openConfirmDialog({
+  const download = () => unavailableAccount ? openAccountsModal() : downloadStoredFile(file);
+  bindAction(".download-btn", download);
+  bindAction(".restore-btn", () => restoreFile(file));
+  function populateMenu() {
+    const item = (kind, label, symbol, handler, danger = false) =>
+      ({ kind, label, symbol, handler, danger });
+    const media = file.fileType === "image";
+    const drive = isGoogleDriveRecord(file);
+    const removeMissing = async () => {
+      const confirmed = await openConfirmDialog({
         title: "Remover registro ausente?",
-        message:
-          "Somente o registro do catálogo será removido. Nenhum arquivo será apagado do Drive.",
+        message: "Somente o registro do catálogo será removido. Nenhum arquivo será apagado do Drive.",
         confirmText: "Remover registro",
-      })
-    ) {
+      });
+      if (!confirmed) return;
       try {
         await deleteDoc(doc(db, "vault_files", file.id));
         await localTextSearch.remove(file.id);
@@ -3750,22 +3742,38 @@ function makeFileCard(file, tab = libraryTabs.active, artwork = false) {
       } catch (error) {
         showToast(error.message, "error");
       }
-    }
-  });
-  bindAction(".move-btn", () => openMoveModal(file));
-  bindAction(".private-vault-btn", () =>
-    privateVaultUI.protect("vault_files", file.id),
-  );
-  bindAction(".cover-btn", () => setFolderCover(file));
-  bindAction(".rename-btn", () => renameFile(file));
-  bindAction(".description-btn", () => openDescriptionModal(file));
-  bindAction(".info-btn", () => editFileInfo(file));
-  bindAction(".tags-btn", () => editTags(file));
-  bindAction(".share-btn", () => shareFile(file));
-  bindAction(".copy-account-btn", () => copyFileToAnotherAccount(file));
-  bindAction(".manga-btn-card", () => openMangaReader(file));
-  bindAction(".restore-btn", () => restoreFile(file));
-  bindAction(".permanent-delete", () => permanentlyDeleteFile(file));
+    };
+    const groups = isTrash ? [[
+      item("permanent-delete", "Excluir definitivo", "Trash2", () => permanentlyDeleteFile(file), true),
+    ]] : [
+      [
+        !tab.selectMode && item("file-open", "Abrir", "ArrowRight", () => card.click()),
+        media && item("manga-btn-card", "Ler pasta", "BookOpen", () => openMangaReader(file)),
+        item("menu-download", "Baixar", "Download", download),
+        item("info-btn", "Info completa", "FileText", () => editFileInfo(file)),
+      ], [
+        item("rename-btn", "Renomear", "FileText", () => renameFile(file)),
+        item("description-btn", "Descrição", "List", () => openDescriptionModal(file)),
+        item("tags-btn", "Etiquetas", "Tags", () => editTags(file)),
+        !!file.folderId && isMedia && item("cover-btn", "Usar como capa", "Image", () => setFolderCover(file)),
+      ], [
+        item("move-btn", "Mover para pasta", "Folder", () => openMoveModal(file)),
+        item("share-btn", "Copiar link", "Copy", () => shareFile(file)),
+        drive && item("copy-account-btn", "Copiar para outra conta", "Copy", () => copyFileToAnotherAccount(file)),
+        drive && item("move-account-btn", "Mover para outra conta", "Cloud", () => copyFileToAnotherAccount(file, true)),
+        item("private-vault-btn", "Guardar no cofre", "ShieldAlert", () => privateVaultUI.protect("vault_files", file.id)),
+      ], [
+        item("file-delete", "Enviar para lixeira", "Trash2", () => deleteFile(file), true),
+        file.missing && item("remove-missing-record", "Remover registro ausente", "Trash2", removeMissing, true),
+      ],
+    ];
+    const entries = groups.map(group => group.filter(Boolean));
+    const caption = `<div class="file-menu-caption" aria-hidden="true">${esc(file.name)}</div>`;
+    actionMenu.innerHTML = caption + entries.map(group => group.map(({ kind, label, symbol, danger }) =>
+      `<button class="file-menu-item ${kind}${danger ? " danger" : ""}" type="button" role="menuitem" tabindex="-1">${icon(symbol)}${label}</button>`,
+    ).join("")).join('<hr role="separator">');
+    for (const { kind, handler } of entries.flat()) bindAction("." + kind, handler);
+  }
   card.querySelectorAll(".media-description").forEach((el) => {
     el.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -3806,10 +3814,10 @@ function makeFileCard(file, tab = libraryTabs.active, artwork = false) {
     }
     openLightbox(file, artwork ? { id: file.id, tabId: tab.id } : null);
   };
-  if (artwork) card.addEventListener("contextmenu", (event) => {
+  card.addEventListener("contextmenu", (event) => {
+    if (event.target.closest(".file-action-menu")) return;
     event.preventDefault();
     if (actionMenuBtn.getAttribute("aria-expanded") !== "true") actionMenuBtn.click();
-    actionMenuBtn.focus({ preventScroll: true });
   });
   card.draggable = !isTrash;
   card.addEventListener("dragstart", (e) => {
@@ -3877,6 +3885,7 @@ function positionActionMenu(menu) {
   const anchor = menu.parentElement.getBoundingClientRect();
   // Leave room for the gap beside the button and the edge of the scroll area.
   const margin = 8;
+  menu.style.setProperty("--menu-available-width", `${Math.max(0, bounds.width - margin * 2)}px`);
   const clearance = 7 + margin;
   const above = anchor.top - Math.max(0, bounds.top) - clearance;
   const below =
@@ -3893,14 +3902,15 @@ window.addEventListener("resize", () => {
   if (menu) positionActionMenu(menu);
 });
 
-function closeActionMenus() {
+function closeActionMenus(restoreFocus = false) {
   document.querySelectorAll(".file-action-menu.active").forEach((menu) => {
     menu.classList.remove("active");
     const card = menu.closest(".file-card");
     card?.classList.remove("menu-open");
-    card
-      ?.querySelector(".action-menu-btn")
-      ?.setAttribute("aria-expanded", "false");
+    const trigger = card?.querySelector(".action-menu-btn");
+    trigger?.setAttribute("aria-expanded", "false");
+    if (restoreFocus) trigger?.focus({ preventScroll: true });
+    menu.replaceChildren();
   });
 }
 
@@ -7620,11 +7630,11 @@ createSubfolderBtn.setAttribute(
 );
 
 // ??? Manga reader ?????????????????????????????????????????
-function openMangaReader(startFile = null) {
+function openMangaReader(startFile = null, { useLibraryScope = true } = {}) {
   const folderId = startFile
     ? normalizeFolderId(startFile.folderId)
     : navState.folderId;
-  const pages = getMangaPages(folderId);
+  const pages = getMangaPages(folderId, useLibraryScope);
   if (!pages.length) {
     showToast("Esta pasta nao tem imagens para leitura", "error");
     return;
@@ -7679,7 +7689,7 @@ function openMangaReader(startFile = null) {
   renderMangaReader(imagePosition(page));
 }
 
-function getMangaPages(folderId) {
+function getMangaPages(folderId, useLibraryScope = true) {
   const firestoreFolderId = toLocalFolderId(folderId);
   return files
     .filter(
@@ -7687,8 +7697,8 @@ function getMangaPages(folderId) {
         isActiveFile(file) &&
         file.fileType === "image" &&
         (matchesAccountView(file) ||
-          (libraryTabs.active.includeLinkedAccounts && folderId === navState.folderId)) &&
-        (libraryTabs.active.linkedAccountFilter === "all" ||
+          (useLibraryScope && libraryTabs.active.includeLinkedAccounts && folderId === navState.folderId)) &&
+        (!useLibraryScope || libraryTabs.active.linkedAccountFilter === "all" ||
           recordAccountSlot(file) === libraryTabs.active.linkedAccountFilter) &&
         (file.folderId || null) === firestoreFolderId,
     )
@@ -9126,22 +9136,18 @@ folderList.firstElementChild.onclick = () => {
   dispatchNavigation("root");
 };
 
-$("sidebarToggle").onclick = () => {
+$("sidebarToggle").onclick = (event) => {
   if (matchMedia("(max-width:760px)").matches) {
     sidebar.classList.remove("mobile-open");
     return;
   }
-  sidebar.classList.toggle("hidden");
-  mainEl.classList.toggle("sidebar-hidden");
-  $("sidebarOpenBtn").classList.toggle(
-    "visible",
-    sidebar.classList.contains("hidden"),
-  );
+  const compact = sidebar.classList.toggle("is-compact");
+  const button = event.currentTarget;
+  button.setAttribute("aria-expanded", String(!compact));
+  button.setAttribute("aria-label", compact ? "Expandir navegação" : "Recolher navegação");
+  button.dataset.vaultTooltip = button.getAttribute("aria-label");
 };
 $("sidebarOpenBtn").onclick = () => {
-  sidebar.classList.remove("hidden");
-  mainEl.classList.remove("sidebar-hidden");
-  $("sidebarOpenBtn").classList.remove("visible");
   sidebar.classList.add("mobile-open");
 };
 $("closePanel").onclick = () => setActivityCenterOpen(false);
@@ -9975,11 +9981,6 @@ function updateDashboard() {
   ).length;
   const used = active.reduce((total, file) => total + (file.size || 0), 0);
   $("dashStorageSummary").textContent = fmtSize(used);
-  const hour = new Date().getHours();
-  $("dashGreeting").textContent =
-    hour < 12 ? "Bom dia." : hour < 18 ? "Boa tarde." : "Boa noite.";
-  $("dashHeroText").textContent =
-    "Seu espaço pessoal. Apenas contas, armazenamento e status por aqui.";
   renderHallAccounts();
   hallUI?.render();
 }
@@ -10811,6 +10812,30 @@ hallUI = createHall({
     scope: activeAccountView,
     accountOf: recordAccountSlot,
     accountName: (slot) => accountLabel(slot),
+    favoriteFolders: visiblePinnedFolders,
+    openFolder: setCurrentFolder,
+    pathFor: (file) => getFolderPath(file.folderId)
+      .filter(({ id }) => matchesAccountView(getFolder(id)))
+      .map(({ name }) => name).join(" / "),
+    recentlyOpened: () => recentlyViewed
+      .map(({ id }) => fileById.get(id))
+      .filter((file) => file && !file.privateVault && !file.deletedAt && matchesAccountView(file)),
+    resumeDetails: (file) => {
+      if (!file.mangaProgress) return null;
+      const chapter = getFolder(file.mangaProgress.folderId || file.folderId);
+      if (!chapter || !matchesAccountView(chapter)) return null;
+      const work = getFolder(chapter.parentId);
+      const pages = (activeFilesByFolder.get(chapter.id) || [])
+        .filter(page => page.fileType === "image" && !page.privateVault && matchesAccountView(page))
+        .sort(comparePageFiles);
+      const page = pages.findIndex(({ id }) => id === file.id) + 1;
+      return {
+        title: work && matchesAccountView(work) ? work.name : chapter.name,
+        subtitle: page ? `${chapter.name} · Página ${page} de ${pages.length}` : chapter.name,
+        page,
+        total: page ? pages.length : 0,
+      };
+    },
     available: (file) =>
       !file.missing &&
       (!isGoogleDriveRecord(file) ||
@@ -10830,7 +10855,7 @@ hallUI = createHall({
     ),
   openFile: (file, list) => {
     lightboxFiles = list;
-    if (file.mangaProgress) openMangaReader(file);
+    if (file.mangaProgress) openMangaReader(file, { useLibraryScope: false });
     else openLightbox(file);
   },
   thumbnail: mediaThumbUrl,
@@ -10864,7 +10889,11 @@ libraryPaneView = installLibraryPanes($("libraryPanes"), $("content"), {
     persistNavigationMemory();
   },
   shelfPage: changeMangaShelfPage,
-  navigate: (command) => dispatchNavigation(command),
+  navigate: (command, tab, folderId) => {
+    if (!tab) return;
+    if (tab.id !== libraryTabs.active.id) changeLibraryTab("activate", tab.id);
+    dispatchNavigation(command, { folderId });
+  },
 });
 $("libraryBack").onclick = () => travelLibraryTab("back");
 $("libraryForward").onclick = () => travelLibraryTab("forward");

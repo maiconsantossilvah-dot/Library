@@ -1,7 +1,9 @@
 /* Keep the entrance free of library content in every theme, from first paint. */
-body.vault-reimagined[data-section="home"] .dashboard-hero,
 body.vault-reimagined[data-section="vault"] .dashboard-hero {
   background: var(--surface) !important;
+  background-image: none !important;
+}
+body.vault-reimagined[data-section="home"] .dashboard-hero {
   background-image: none !important;
 }
 body.vault-reimagined[data-section="home"] .after-dark-hero-crest,

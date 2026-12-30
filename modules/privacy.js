@@ -6,6 +6,7 @@ export function installPrivacy({ closeMedia }) {
   let previousFocus;
   let previousTitle;
   const screen = $("privacyScreen");
+  const toggles = [$("privacyToggle"), $("quickDiscreet")].filter(Boolean);
   const muted = () => hidden || (enabled && $("privacyMute").checked);
   $("privacyPreview").value =
     localStorage.getItem("vault_discreet_preview") || "blur";
@@ -21,7 +22,9 @@ export function installPrivacy({ closeMedia }) {
   document.addEventListener("volumechange", enforceMute, true);
   const apply = () => {
     root.dataset.discreet = enabled ? $("privacyPreview").value : "off";
-    $("privacyToggle").setAttribute("aria-pressed", String(enabled));
+    for (const toggle of toggles) toggle.setAttribute("aria-pressed", String(enabled));
+    const quick = $("quickDiscreet");
+    if (quick) quick.dataset.vaultTooltip = enabled ? "Desativar modo discreto" : "Ativar modo discreto";
     localStorage.setItem("vault_discreet", String(enabled));
     localStorage.setItem("vault_discreet_preview", $("privacyPreview").value);
     localStorage.setItem(
@@ -61,10 +64,12 @@ export function installPrivacy({ closeMedia }) {
       : $("privacyToggle")
     ).focus();
   };
-  $("privacyToggle").onclick = () => {
-    enabled = !enabled;
-    apply();
-  };
+  for (const toggle of toggles) {
+    toggle.onclick = () => {
+      enabled = !enabled;
+      apply();
+    };
+  }
   $("privacyPreview").onchange = apply;
   $("privacyMute").onchange = apply;
   $("privacyHide").onclick = hide;

@@ -231,6 +231,7 @@ test("biblioteca completa: inicializar offline, navegar e pesquisar sem exceçõ
     /Viagem/,
   );
   document.getElementById("clearSearchTags").click();
+  document.querySelector(".action-menu-btn").click();
   document.querySelector(".tags-btn").click();
   assert.equal(
     document.getElementById("tagModal").classList.contains("active"),
@@ -601,6 +602,7 @@ test("biblioteca completa: inicializar offline, navegar e pesquisar sem exceçõ
   const privateCard = [...document.querySelectorAll(".file-card")].find(
     (card) => card.textContent.includes("Imagem vertical de teste"),
   );
+  privateCard.querySelector(".action-menu-btn").click();
   privateCard.querySelector(".private-vault-btn").click();
   await waitFor(() => document.getElementById("privateAccessForm"));
   submitPassword("senha incorreta");

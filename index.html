@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#101214" />
+    <meta name="theme-color" content="#10171e" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -32,20 +32,13 @@
           </div>
           <div class="sidebar-header-actions">
             <button
-              class="sidebar-cfg-btn"
-              id="openConfigBtn"
-              type="button"
-              title="Configurar Google Drive"
-              aria-label="Configurar Google Drive"
-            >
-              <span data-icon="Cloud"></span>
-            </button>
-            <button
               class="sidebar-toggle"
               id="sidebarToggle"
               type="button"
-              title="Fechar menu"
-              aria-label="Fechar menu"
+              data-vault-tooltip="Recolher navegação"
+              aria-label="Recolher navegação"
+              aria-expanded="true"
+              aria-controls="sidebar"
             >
               <span data-icon="PanelLeftClose"></span>
             </button>
@@ -63,13 +56,15 @@
             <option value="all">Todas as contas</option>
           </select>
         </div>
-        <p class="nav-group-label">Espaço pessoal</p>
+        <p class="nav-group-label">Acervo</p>
         <nav class="app-navigation" aria-label="Seções principais">
           <button
             class="app-nav-item active"
             id="navHome"
             type="button"
             aria-current="page"
+            aria-label="Início"
+            data-vault-tooltip="Início"
           >
             <span
               class="app-nav-icon"
@@ -78,7 +73,7 @@
             ></span
             ><span>Início</span>
           </button>
-          <button class="app-nav-item" id="navFiles" type="button">
+          <button class="app-nav-item" id="navFiles" type="button" aria-label="Biblioteca" data-vault-tooltip="Biblioteca">
             <span
               class="app-nav-icon"
               data-icon="Library"
@@ -86,15 +81,15 @@
             ></span
             ><span>Biblioteca</span>
           </button>
-          <button class="app-nav-item" id="navMural" type="button">
+          <button class="app-nav-item" id="navMural" type="button" aria-label="Mural" data-vault-tooltip="Mural">
             <span data-icon="LayoutGrid" aria-hidden="true"></span
             ><span>Mural</span>
           </button>
-          <button class="app-nav-item" id="navWallpaper" type="button">
+          <button class="app-nav-item" id="navWallpaper" type="button" aria-label="Wallpapers" data-vault-tooltip="Wallpapers">
             <span data-icon="Images" aria-hidden="true"></span
             ><span>Wallpapers</span>
           </button>
-          <button class="app-nav-item" id="navPrivate" type="button">
+          <button class="app-nav-item" id="navPrivate" type="button" aria-label="Cofre privado" data-vault-tooltip="Cofre privado">
             <span data-icon="ShieldAlert" aria-hidden="true"></span
             ><span>Cofre privado</span>
           </button>
@@ -111,7 +106,7 @@
           >
             <p class="sidebar-label">Coleções</p>
             <div class="filter-chips nav-chips">
-              <button class="chip" data-filter="recent">
+              <button class="chip" data-filter="recent" type="button" aria-label="Recentes" title="Recentes">
                 <span
                   class="nav-chip-icon"
                   data-icon="Clock3"
@@ -119,7 +114,7 @@
                 ></span
                 ><span>Recentes</span>
               </button>
-              <button class="chip" data-filter="favorites">
+              <button class="chip" data-filter="favorites" type="button" aria-label="Favoritos" title="Favoritos">
                 <span
                   class="nav-chip-icon"
                   data-icon="Star"
@@ -127,7 +122,7 @@
                 ></span
                 ><span>Favoritos</span>
               </button>
-              <button class="chip" data-filter="important">
+              <button class="chip" data-filter="important" type="button" aria-label="Importantes" title="Importantes">
                 <span
                   class="nav-chip-icon"
                   data-icon="ShieldAlert"
@@ -135,7 +130,7 @@
                 ></span
                 ><span>Importantes</span>
               </button>
-              <button class="chip" data-filter="trash">
+              <button class="chip" data-filter="trash" type="button" aria-label="Lixeira" title="Lixeira">
                 <span
                   class="nav-chip-icon"
                   data-icon="Trash2"
@@ -148,7 +143,7 @@
 
           <section class="sidebar-section sidebar-collections">
             <div class="sidebar-section-title">
-              <p class="sidebar-label">Minhas pastas</p>
+              <p class="sidebar-label">Pastas</p>
               <button
                 class="collection-add"
                 id="btnNewFolder"
@@ -279,18 +274,22 @@
                 <span class="sync-summary-icon" aria-hidden="true"><span data-icon="Cloud"></span></span>
                 <span id="syncSummaryText">Verificando Drive…</span>
               </button>
-              <button
-                class="utility-btn"
-                id="toolsPanelToggle"
-                type="button"
-                aria-expanded="false"
-                aria-controls="toolsPanel"
-                title="Configurações"
-                aria-label="Configurações"
-                aria-haspopup="dialog"
-              >
-                <span data-icon="Settings"></span>
-              </button>
+              <div class="masthead-tools" role="group" aria-label="Ferramentas do Vault">
+                <button class="utility-btn masthead-command" id="quickDiscreet" type="button"
+                  aria-label="Modo discreto" aria-pressed="false" data-vault-tooltip="Ativar modo discreto">
+                  <span class="discreet-inactive" data-icon="Eye"></span>
+                  <span class="discreet-active" data-icon="EyeOff"></span>
+                </button>
+                <button class="utility-btn masthead-command" id="openConfigBtn" type="button"
+                  data-vault-tooltip="Configurar Google Drive" aria-label="Configurar Google Drive">
+                  <span data-icon="Cloud"></span>
+                </button>
+                <button class="utility-btn masthead-command" id="toolsPanelToggle" type="button"
+                  aria-expanded="false" aria-controls="toolsPanel" title="Configurações"
+                  aria-label="Configurações" aria-haspopup="dialog">
+                  <span data-icon="Settings"></span><span class="masthead-tool-label">Ferramentas</span>
+                </button>
+              </div>
               <div class="primary-actions">
                 <button
                   class="action-btn action-primary"
@@ -400,6 +399,10 @@
         <div class="library-tabbar" id="libraryTabBar" hidden>
           <div class="sr-only" role="tablist" aria-label="Abas da biblioteca"></div>
           <div class="library-tablist" data-library-tablist></div>
+          <button class="view-btn library-tab-tool library-tab-overflow" type="button" data-library-overflow
+            aria-label="Abas fora da faixa" aria-haspopup="menu" aria-controls="libraryTabMenu" hidden>
+            <span data-icon="ChevronDown"></span><span data-library-overflow-count></span>
+          </button>
           <button class="view-btn library-tab-tool" type="button" data-library-add
             title="Nova aba (Ctrl+T)" aria-label="Nova aba" aria-keyshortcuts="Control+T">
             <span data-icon="Plus"></span>
@@ -408,7 +411,7 @@
             title="Visualização dividida" aria-label="Visualização dividida" aria-pressed="false">
             <span class="library-split-icon" aria-hidden="true"></span>
           </button>
-          <div class="library-tab-menu" role="menu" aria-label="Opções da aba" hidden></div>
+          <div class="library-tab-menu" id="libraryTabMenu" role="menu" aria-label="Opções da aba" hidden></div>
         </div>
 
         <!-- CONTENT AREA -->
@@ -428,28 +431,19 @@
           <section class="dashboard dashboard-home" id="dashboard">
             <header class="dashboard-hero">
               <div class="dashboard-hero-copy">
-                <span class="eyebrow hero-default-label"
-                  >SEU ARQUIVO PESSOAL</span
-                >
-                <span class="eyebrow hero-after-dark-label"
-                  >AFTER DARK · ACERVO PRIVADO</span
-                >
-                <h1 id="dashGreeting">Bem-vindo de volta.</h1>
-                <p id="dashHeroText">
-                  Seu espaço pessoal. Apenas contas, armazenamento e status por
-                  aqui.
-                </p>
+                <h1 id="dashGreeting">Seu acervo</h1>
+                <p id="hallScopeLabel">Todas as contas</p>
               </div>
               <div class="dashboard-hero-actions">
-                <button class="home-primary-action" type="button" data-upload>
-                  Adicionar arquivos <span data-icon="Plus"></span>
-                </button>
                 <button
                   class="home-secondary-action"
                   id="dashboardTimelineBtn"
                   type="button"
                 >
-                  Abrir biblioteca
+                  Abrir Biblioteca
+                </button>
+                <button class="utility-btn" id="editHallBtn" type="button">
+                  <span data-icon="SlidersHorizontal"></span> Editar Hall
                 </button>
               </div>
               <div class="after-dark-hero-crest" aria-hidden="true">
@@ -502,43 +496,7 @@
             </section>
 
             <div id="homeOverview">
-              <section
-                class="dashboard-stat-grid"
-                aria-label="Resumo da biblioteca"
-              >
-                <article class="dash-card">
-                  <span class="dash-label">Arquivos</span
-                  ><strong id="dashTotal">0</strong
-                  ><span class="dash-foot">na biblioteca</span>
-                </article>
-                <article class="dash-card">
-                  <span class="dash-label">Imagens</span
-                  ><strong id="dashImages">0</strong
-                  ><span class="dash-foot">fotos e capturas</span>
-                </article>
-                <article class="dash-card">
-                  <span class="dash-label">Vídeos</span
-                  ><strong id="dashVideos">0</strong
-                  ><span class="dash-foot">para assistir</span>
-                </article>
-                <article class="dash-card">
-                  <span class="dash-label">Documentos</span
-                  ><strong id="dashDocs">0</strong
-                  ><span class="dash-foot">para consultar</span>
-                </article>
-                <article class="dash-card storage-card">
-                  <span class="dash-label">Armazenamento</span
-                  ><strong id="dashStorageSummary">0 B</strong
-                  ><span class="dash-foot">na biblioteca</span>
-                </article>
-              </section>
-
-              <div class="hall-toolbar">
-                <span id="hallScopeLabel">Todas as contas</span
-                ><button class="utility-btn" id="editHallBtn" type="button">
-                  Editar hall
-                </button>
-              </div>
+              <p id="hallPreviewNotice" class="hall-preview-notice" hidden>Hall sem prévias</p>
               <section
                 class="hall-grid"
                 id="hallBlocks"
@@ -561,8 +519,7 @@
                   <div id="hallAccounts" class="hall-account-list"></div>
                 </article>
                 <article class="home-panel hall-privacy-panel">
-                  <span class="eyebrow">PRIVACIDADE EM PRIMEIRO LUGAR</span>
-                  <h2>Bem-vindo ao seu hall.</h2>
+                  <h2>Privacidade e sincronização</h2>
                   <p>
                     Personalize os blocos em Editar hall. Prévias ficam
                     desativadas por padrão e o modo discreto sempre tem
@@ -588,6 +545,16 @@
                   </button>
                 </article>
               </section>
+              <details class="hall-library-summary">
+                <summary>Resumo da Biblioteca</summary>
+                <dl class="hall-summary-values">
+                  <div><dt>Arquivos</dt><dd id="dashTotal">0</dd></div>
+                  <div><dt>Imagens</dt><dd id="dashImages">0</dd></div>
+                  <div><dt>Vídeos</dt><dd id="dashVideos">0</dd></div>
+                  <div><dt>Documentos</dt><dd id="dashDocs">0</dd></div>
+                  <div><dt>Armazenamento</dt><dd id="dashStorageSummary">0 B</dd></div>
+                </dl>
+              </details>
             </div>
           </section>
           <section
@@ -856,7 +823,8 @@
                       <span data-icon="ArrowUp"></span>
                     </button>
                   </div>
-                  <span class="library-pane-caption" data-pane-part="caption"></span>
+                  <nav class="library-pane-caption" data-pane-part="caption" aria-label="Caminho do painel" tabindex="-1"></nav>
+                  <span class="library-pane-focus" data-pane-part="focus-label"></span>
                 </header>
                 <div class="artist-intro" data-pane-part="artist-intro" hidden></div>
                 <section
@@ -1108,7 +1076,7 @@
                         type="radio"
                         aria-label="Do tema"
                         name="vault-accent"
-                        value="default" /><span style="--swatch: #79c9a5"
+                        value="default" /><span style="--swatch: var(--vault-brand)"
                         ><span
                           aria-hidden="true"
                           data-icon="Check"

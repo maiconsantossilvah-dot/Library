@@ -15,6 +15,8 @@ export const BLOCKS = [
   ["banner", "Banner"],
   ["pinned", "Destaques fixados"],
   ["continue", "Continuar"],
+  ["folders", "Pastas favoritas"],
+  ["accesses", "Acessos recentes"],
   ["recent", "Recentes"],
   ["favorites", "Favoritos"],
   ["rating", "Melhores avaliados"],
@@ -161,6 +163,7 @@ export function normalizeSettings(value = {}) {
       : "manual",
     bannerFileId: String(value.bannerFileId || ""),
     banner: normalizeBanner(value.banner),
+    composition: value.composition === "stacked" ? "stacked" : "editorial",
     grid: {
       density: ["compact", "normal", "wide"].includes(value.grid?.density)
         ? value.grid.density

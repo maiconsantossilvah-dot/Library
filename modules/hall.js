@@ -9,6 +9,7 @@ import {
   scopeSettings,
 } from "./hall-model.js";
 import { createHallBanner } from "./hall-banner.js";
+import { icon } from "./icons.js";
 
 export function createHall({
   getState,
@@ -71,15 +72,14 @@ export function createHall({
       config = settings();
     $("hallScopeLabel").textContent =
       s.scope === "all" ? "Todas as contas" : s.accountName(s.scope);
-    $("dashGreeting").textContent =
-      config.title ||
-      (new Date().getHours() < 12
-        ? "Bom dia."
-        : new Date().getHours() < 18
-          ? "Boa tarde."
-          : "Boa noite.");
-    $("hallPreviewStatus").textContent =
-      config.hidePreviews || discreet() ? "Desativadas" : "Ativadas";
+    $("dashGreeting").textContent = config.title || "Seu acervo";
+    const previews = !config.hidePreviews && !discreet();
+    $("hallPreviewStatus").textContent = previews ? "Ativadas" : "Desativadas";
+    const notice = $("hallPreviewNotice");
+    if (notice) {
+      notice.hidden = previews;
+      notice.textContent = discreet() ? "Modo discreto ativo" : "Hall sem prévias";
+    }
     const root = $("dashboard");
     root.style.setProperty(
       "--hall-accent",
@@ -89,8 +89,7 @@ export function createHall({
     root.style.setProperty("--hall-radius", `${config.grid.radius}px`);
     root.style.setProperty("--hall-blur", `${config.wallpaperBlur}px`);
     root.style.setProperty("--hall-dim", String(config.wallpaperDim / 100));
-    const showWallpaper =
-      !config.hidePreviews && !discreet() && config.wallpaper;
+    const showWallpaper = previews && config.wallpaper;
     root.style.setProperty(
       "--hall-wallpaper",
       showWallpaper && !config.wallpaper.startsWith("#")
@@ -107,10 +106,11 @@ export function createHall({
     root.dataset.hallAspect = config.grid.aspect;
     root.dataset.hallLayout = config.grid.layout;
     root.dataset.hallHover = config.grid.hover;
+    root.dataset.hallComposition = config.composition;
     // Move persistent status panels without replacing their controls/listeners.
     Object.values(fixed).forEach((panel) => parked.append(panel));
     container.replaceChildren();
-    const lists = !config.hidePreviews && !discreet() ? items() : null;
+    const lists = previews ? items() : null;
     for (const block of config.blocks) {
       if (!block.enabled) continue;
       if (fixed[block.id]) {
@@ -149,6 +149,9 @@ export function createHall({
           createHallBanner(file, config.banner, {
             thumbnail,
             available,
+            editorialLabel: config.composition === "editorial"
+              ? { manual: "Destaque fixado", daily: "Destaque do dia", random: "Destaque da visita" }[config.featuredMode]
+              : "",
             placeholder: file
               ? "Indisponível: reconecte a conta para ver o banner."
               : "Escolha uma foto em Personalizar banner.",
@@ -161,12 +164,21 @@ export function createHall({
         container.append(section);
         continue;
       }
-      let list = lists[block.id] || [];
+      if (block.id === "folders") {
+        const folders = s.favoriteFolders?.() || [];
+        if (folders.length) container.append(folderBlock(folders.slice(0, block.options.count), s));
+        continue;
+      }
+      let list = block.id === "accesses" ? s.recentlyOpened?.() || [] : lists[block.id] || [];
       if (block.options.source === "favorites")
         list = list.filter((f) => f.favorite);
       if (block.options.source === "rated")
         list = list.filter((f) => f.rating >= 4);
       if (!list.length) continue;
+      if (block.id === "continue" || block.id === "accesses") {
+        container.append(compactMediaBlock(block, list.slice(0, block.options.count), s, lists.media));
+        continue;
+      }
       const section = document.createElement("section");
       section.className = `home-panel hall-media-block hall-block-${block.id}`;
       section.dataset.hallBlock = block.id;
@@ -229,8 +241,92 @@ export function createHall({
       section.append(grid);
       container.append(section);
     }
+    if (config.composition === "editorial") groupEditorialBlocks();
     hydrate(container);
     if (editor.classList.contains("active")) updateBannerPreview();
+  }
+
+  function groupEditorialBlocks() {
+    const banner = container.querySelector(".hall-block-banner:has(.hall-banner-editorial)");
+    if (!banner) return;
+    const side = [];
+    for (let block = banner.nextElementSibling; block; block = block.nextElementSibling) {
+      if (!["continue", "folders"].includes(block.dataset.hallBlock)) break;
+      side.push(block);
+    }
+    if (!side.length) return;
+    const spread = document.createElement("div");
+    spread.className = "hall-editorial-spread";
+    const rail = document.createElement("div");
+    rail.className = "hall-editorial-aside";
+    banner.before(spread);
+    spread.append(banner, rail);
+    rail.append(...side);
+  }
+
+  function compactSection(id, title) {
+    const section = document.createElement("section");
+    section.dataset.hallBlock = id;
+    section.className = "hall-media-block hall-compact-block hall-block-" + id;
+    const heading = document.createElement("h2");
+    heading.textContent = title;
+    section.append(heading);
+    return section;
+  }
+
+  function folderBlock(folders, s) {
+    const section = compactSection("folders", "Pastas favoritas");
+    for (const folder of folders) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "hall-folder-row";
+      button.innerHTML = `${icon("Folder")}<span>${esc(folder.name)}</span>${icon("ChevronRight")}`;
+      button.onclick = () => s.openFolder?.(folder.id);
+      section.append(button);
+    }
+    return section;
+  }
+
+  function compactMediaBlock(block, files, s, queue) {
+    const { id, options } = block;
+    const continuing = id === "continue";
+    const title = !continuing ? "Acessos recentes"
+      : files.every(file => file.mangaProgress) ? "Continuar leitura" : "Continuar";
+    const section = compactSection(id, title);
+    section.dataset.cardSize = options.size;
+    for (const file of files) {
+      const row = document.createElement("article");
+      row.className = "hall-quick-row";
+      const available = s.available(file);
+      const thumb = available && file.fileType !== "document" ? thumbnail(file, 240, 240) : "";
+      const details = available && continuing ? s.resumeDetails?.(file) : null;
+      const label = available ? details?.title || file.name : "Arquivo indisponível";
+      const subtitle = available
+        ? details?.subtitle || s.pathFor?.(file) || ""
+        : "Reconecte a conta para acessar";
+      const caption = details?.total ? `<progress max="${details.total}" value="${details.page}" aria-label="Progresso de leitura"></progress>` : "";
+      const fallbackIcon = file.fileType === "document" ? "FileText" : file.fileType === "video" ? "Film" : "Image";
+      const cover = thumb ? `<img loading="lazy" decoding="async" src="${esc(thumb)}" alt="" data-drive-file-id="${esc(file.id)}">`
+        : available && file.fileType !== "document"
+          ? `<span class="hall-quick-icon drive-thumb-placeholder" data-drive-thumb-id="${esc(file.id)}">${icon(fallbackIcon)}</span>`
+          : `<span class="hall-quick-icon">${icon(fallbackIcon)}</span>`;
+      row.innerHTML = `
+        <div class="hall-quick-cover">${cover}</div>
+        <div class="hall-quick-copy">
+          <strong>${esc(label)}</strong>
+          ${subtitle ? "<small>" + esc(subtitle) + "</small>" : ""}
+          ${caption}
+        </div>
+        <button type="button" class="hall-quick-action">
+          ${icon(continuing ? "Play" : "ArrowRight")}
+          ${available ? continuing ? file.mangaProgress ? "Retomar leitura" : "Retomar vídeo" : "Abrir" : "Reconectar"}
+        </button>`;
+      const action = row.querySelector("button");
+      action.setAttribute("aria-label", action.textContent.trim() + (available ? " · " + label : ""));
+      action.onclick = () => available ? openFile(file, continuing ? queue : files) : s.openAccounts();
+      section.append(row);
+    }
+    return section;
   }
 
   function bannerFile(config) {
@@ -338,6 +434,8 @@ export function createHall({
     $("hallEditorFields").innerHTML = `<div class="hall-appearance-fields">
       ${field("Título", "title")}
       ${field("Hall sem prévias", "hidePreviews", `<input name="hidePreviews" type="checkbox"${draft.hidePreviews ? " checked" : ""}>`)}
+      ${field("Composição dos módulos", "composition", select("composition",
+        [["editorial", "Editorial"], ["stacked", "Em sequência"]], draft.composition))}
       ${field("Cor de destaque (#RRGGBB)", "accentColor")}
       ${field("Wallpaper: URL de imagem ou cor", "wallpaper")}
       ${field("Desfoque do wallpaper (0–30)", "wallpaperBlur", `<input type="number" min="0" max="30" name="wallpaperBlur" value="${draft.wallpaperBlur}">`)}
@@ -398,7 +496,7 @@ export function createHall({
       ${field("Espaçamento (0–40 px)", "gap", `<input name="gap" type="number" min="0" max="40" value="${draft.grid.gap}">`)}
       ${field("Indicadores da conta de origem", "showAccountBadges", `<input name="showAccountBadges" type="checkbox"${draft.showAccountBadges ? " checked" : ""}>`)}
       </div><fieldset class="hall-banner-settings" id="hallBannerSettings"><legend>Banner</legend>
-      <p>O banner ocupa toda a largura do bloco. Ajuste a imagem, o texto e a altura para cada tela.</p>
+      <p>Ajuste a imagem, o texto e a altura. A composição Editorial pode agrupar o banner e os módulos seguintes de leitura e pastas.</p>
       <div class="hall-banner-preview-toolbar"><span>Prévia</span><button type="button" data-banner-device="desktop" aria-pressed="true">Desktop</button><button type="button" data-banner-device="mobile" aria-pressed="false">Celular</button></div>
       <div id="hallBannerPreview" class="hall-banner-preview" data-device="desktop"></div>
       <p class="hall-banner-drag-help">Arraste a imagem na prévia para reposicionar ou use os controles de enquadramento.</p>
@@ -685,6 +783,7 @@ export function createHall({
       const row = document.createElement("div");
       row.className = "hall-block-editor-row";
       row.draggable = true;
+      row.dataset.hallModule = block.id;
       const name = BLOCKS.find(([id]) => id === block.id)[1];
       row.innerHTML = `<label><input type="checkbox"${block.enabled ? " checked" : ""}>${name}</label><label>Itens<input aria-label="Quantidade: ${name}" type="number" min="1" max="${block.id === "pinned" ? 24 : 30}" value="${block.options.count}"></label><label>Fonte${select(
         "source",
@@ -711,6 +810,11 @@ export function createHall({
             block: "start",
             behavior: preferredScrollBehavior(),
           });
+      }
+      if (block.id === "folders") {
+        row.classList.add("hall-quick-editor-row");
+        row.querySelector('[name="size"]').closest("label").hidden = true;
+        row.querySelector('[name="source"]').closest("label").hidden = true;
       }
       row.querySelector('[type="checkbox"]').onchange = (e) => {
         block.enabled = e.target.checked;
@@ -825,6 +929,8 @@ export function createHall({
     const val = (name) => form.elements.namedItem(name)?.value;
     const button = form.querySelector('[type="submit"]');
     button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    button.textContent = "Salvando…";
     try {
       const value = normalizeSettings({
         ...draft,
@@ -834,6 +940,7 @@ export function createHall({
         wallpaperBlur: val("wallpaperBlur"),
         wallpaperDim: val("wallpaperDim"),
         hidePreviews: form.elements.hidePreviews.checked,
+        composition: val("composition"),
         showAccountBadges: form.elements.showAccountBadges.checked,
         featuredMode: val("featuredMode"),
         bannerFileId: val("bannerFileId"),
@@ -854,6 +961,8 @@ export function createHall({
       $("hallEditorError").textContent = error.message;
     } finally {
       button.disabled = false;
+      button.removeAttribute("aria-busy");
+      button.textContent = "Salvar";
     }
   };
   const observer = new MutationObserver(() => render());

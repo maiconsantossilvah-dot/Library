@@ -80,9 +80,6 @@ button .lucide,
   .app-frame {
     grid-template-columns: 244px minmax(0, 1fr);
   }
-  .app-frame:has(.sidebar.hidden) {
-    grid-template-columns: 0 minmax(0, 1fr);
-  }
 }
 .sidebar {
   background: var(--vault-sidebar);

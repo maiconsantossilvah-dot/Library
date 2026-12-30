@@ -161,6 +161,22 @@ try {
   await page.goto(url);
   await page.locator("#navFiles").click();
   await folderIn("Projetos").waitFor();
+  const sidebarToggle = page.locator("#sidebarToggle");
+  await sidebarToggle.focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await sidebarToggle.getAttribute("aria-expanded"), "false");
+  assert.deepEqual(await page.locator("#sidebar").evaluate(sidebar => {
+    const { x, y } = document.getElementById("main").getBoundingClientRect();
+    return [sidebar.offsetWidth, x, y];
+  }), [64, 64, 0]);
+  assert.equal(await page.getByRole("button", { name: "Biblioteca", exact: true }).isVisible(), true);
+  await page.keyboard.press("Enter");
+  assert.equal(await sidebarToggle.getAttribute("aria-expanded"), "true");
+  const discreet = page.locator("#quickDiscreet");
+  await discreet.click();
+  assert.equal(await page.locator("#privacyToggle").getAttribute("aria-pressed"), "true");
+  await discreet.click();
+  assert.equal(await page.locator("html").getAttribute("data-discreet"), "off");
   await openFolderInTab("Projetos");
   await page.locator("#viewList").click();
   await page.selectOption("#sortSelect", "name");
@@ -437,6 +453,18 @@ try {
   assert.equal(many.panes, 1);
   assert.ok(many.cards <= one.cards + 60);
   assert.ok(many.heap - one.heap < 16 * 1024);
+  const overflow = page.locator("[data-library-overflow]");
+  await overflow.waitFor();
+  assert.match(await overflow.innerText(), /^\+\d+$/);
+  await overflow.click();
+  const hiddenTabs = page.getByRole("menu", { name: "Abas fora da faixa" });
+  await hiddenTabs.getByRole("menuitem").first().waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await overflow.evaluate(button => document.activeElement === button), true);
+  const lastActive = await page.locator(".library-tab.is-active").getAttribute("data-tab-id");
+  await overflow.click();
+  await hiddenTabs.getByRole("menuitem").first().click();
+  assert.notEqual(await page.locator(".library-tab.is-active").getAttribute("data-tab-id"), lastActive);
   await page
     .locator(".library-tab.is-active")
     .getByRole("tab")

@@ -7,13 +7,16 @@ export function createHallBanner(
   {
     thumbnail,
     available = true,
+    editorialLabel = "",
     open,
     placeholder = "Escolha uma foto para o banner.",
   } = {},
 ) {
   const config = normalizeBanner(settings);
+  const editorial = !!editorialLabel;
   const frame = document.createElement("div");
   frame.className = "hall-banner-frame";
+  frame.classList.toggle("hall-banner-editorial", !!(editorial && file && available));
   frame.dataset.bannerFit = config.fit;
   frame.dataset.bannerText = config.textPosition;
   frame.dataset.bannerOverlay = config.overlay;
@@ -58,10 +61,17 @@ export function createHallBanner(
     shade.setAttribute("aria-hidden", "true");
     const copy = document.createElement("div");
     copy.className = "hall-banner-copy";
-    if (config.title) {
+    if (editorial) {
+      const label = document.createElement("span");
+      label.className = "hall-banner-kind";
+      label.textContent = editorialLabel;
+      copy.append(label);
+    }
+    if (config.title || editorial) {
       const title = document.createElement("p");
       title.className = "hall-banner-title";
-      title.textContent = config.title;
+      title.textContent = config.title || file.name.replace(/\.[a-z0-9]+$/i, "");
+      if (editorial && config.title) title.classList.add("has-custom-size");
       copy.append(title);
     }
     if (config.subtitle) {
@@ -70,7 +80,7 @@ export function createHallBanner(
       subtitle.textContent = config.subtitle;
       copy.append(subtitle);
     }
-    if (config.showFileName) {
+    if (config.showFileName && (!editorial || config.title)) {
       const name = document.createElement("span");
       name.className = "hall-banner-filename";
       name.textContent = file.name;
@@ -92,7 +102,10 @@ export function createHallBanner(
       available ? `Abrir ${file.name}` : "Reconectar conta do banner",
     );
     button.onclick = open;
-    frame.append(button);
+    if (editorial && file && available) {
+      button.textContent = "Ver imagem";
+      frame.querySelector(".hall-banner-copy").append(button);
+    } else frame.append(button);
   }
   return frame;
 }

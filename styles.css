@@ -5,6 +5,9 @@
 @import url("./styles/interface.css");
 @import url("./styles/library-tabs.css");
 @import url("./styles/artist-gallery.css");
+@import url("./styles/desktop-shell.css");
+@import url("./styles/hall-editorial.css");
+@import url("./styles/shared-controls.css");
 @import url("./modules/manga-translator/translator.css");
 
 @layer components {
@@ -33,9 +36,6 @@
   isolation: isolate;
 }
 
-.vault-reimagined .app-frame:has(.sidebar.hidden) {
-  grid-template-columns: 0 minmax(0, 1fr);
-}
 
 /* Navegação */
 .vault-reimagined .sidebar {
@@ -355,10 +355,6 @@
   height: 100vh;
   margin-left: 0;
   background: transparent;
-}
-.vault-reimagined .main.sidebar-hidden {
-  grid-column: 1 / -1;
-  margin-left: 0;
 }
 .vault-reimagined .topbar {
   position: relative;
